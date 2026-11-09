@@ -1,0 +1,105 @@
+/**
+ * @file Json.cpp
+ *
+ * Implementation of the shared JSON serialisation helpers.
+ */
+
+#include "serialization/Json.hpp"
+
+#include "util/TimeUtil.hpp"
+
+namespace serialization {
+
+namespace {
+
+crow::json::wvalue levelsToJson(const std::vector<std::pair<double, int>>& levels) {
+    crow::json::wvalue::list list;
+    for (const auto& level : levels) {
+        crow::json::wvalue item;
+        item["price"] = level.first;
+        item["quantity"] = level.second;
+        list.push_back(std::move(item));
+    }
+    return crow::json::wvalue(std::move(list));
+}
+
+}  // namespace
+
+crow::json::wvalue orderToJson(const orderbook::Order& o) {
+    crow::json::wvalue j;
+    j["id"] = o.id;
+    j["symbol"] = o.symbol;
+    j["side"] = o.side;
+    j["type"] = o.type;
+    j["timeInForce"] = o.timeInForce;
+    j["price"] = o.price;
+    if (o.triggerPrice > 0) j["triggerPrice"] = o.triggerPrice;
+    j["triggered"] = o.triggered;
+    j["source"] = o.source;
+    j["quantity"] = o.quantity;
+    j["filled"] = o.filled;
+    j["remaining"] = o.quantity - o.filled;
+    j["status"] = o.status;
+    if (o.filled > 0) j["avgPrice"] = o.executedValue / o.filled;
+    j["placedAt"] = util::toIso8601(o.placedAtMs);
+    j["updatedAt"] = util::toIso8601(o.updatedAtMs);
+    return j;
+}
+
+crow::json::wvalue tradeToJson(const orderbook::Trade& t) {
+    crow::json::wvalue j;
+    j["id"] = t.id;
+    j["symbol"] = t.symbol;
+    j["price"] = t.price;
+    j["quantity"] = t.quantity;
+    j["buyerOrderId"] = t.buyerOrderId;
+    j["sellerOrderId"] = t.sellerOrderId;
+    j["takerSide"] = t.takerSide;
+    j["executedAt"] = util::toIso8601(t.executedAtMs);
+    return j;
+}
+
+crow::json::wvalue bookToJson(const matching::BookSnapshot& book) {
+    crow::json::wvalue j;
+    j["symbol"] = book.symbol;
+    j["bids"] = levelsToJson(book.bids);
+    j["asks"] = levelsToJson(book.asks);
+    if (!book.bids.empty()) j["bestBid"] = book.bids.front().first;
+    if (!book.asks.empty()) j["bestAsk"] = book.asks.front().first;
+    if (!book.bids.empty() && !book.asks.empty()) {
+        j["spread"] = book.asks.front().first - book.bids.front().first;
+        j["midPrice"] = (book.asks.front().first + book.bids.front().first) / 2.0;
+    }
+    return j;
+}
+
+crow::json::wvalue statusToJson(const market::Status& s) {
+    crow::json::wvalue j;
+    j["mode"] = s.mode;
+    j["provider"] = s.provider;
+    j["description"] = s.description;
+    j["stale"] = s.stale;
+    if (!s.note.empty()) j["note"] = s.note;
+    if (!s.lastError.empty()) j["lastError"] = s.lastError;
+    if (s.lastUpdateMs > 0) j["lastUpdate"] = util::toIso8601(s.lastUpdateMs);
+    return j;
+}
+
+crow::json::wvalue quoteToJson(const market::Quote& q, const market::Status& status) {
+    crow::json::wvalue j;
+    j["symbol"] = q.symbol;
+    j["source"] = status.mode;
+    if (q.hasData) {
+        j["price"] = q.price;
+        j["previousClose"] = q.previousClose;
+        j["open"] = q.open;
+        j["high"] = q.high;
+        j["low"] = q.low;
+        j["change"] = q.change;
+        j["changePercent"] = q.changePercent;
+        j["quoteTime"] = util::toIso8601(q.quoteTimeMs);
+    }
+    return j;
+}
+
+}  // namespace serialization

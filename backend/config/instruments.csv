@@ -1,0 +1,19 @@
+# Instrument universe used by the simulator.
+# reference_price is ONLY used by the deterministic simulation mode as the
+# centre of its price curve. It is never shown as a market price in live mode.
+symbol,name,sector,reference_price
+AAPL,Apple Inc.,Technology,178.50
+MSFT,Microsoft Corp.,Technology,415.20
+GOOGL,Alphabet Inc.,Technology,141.80
+AMZN,Amazon.com Inc.,Technology,178.10
+TSLA,Tesla Inc.,Technology,242.80
+NVDA,NVIDIA Corp.,Technology,875.40
+META,Meta Platforms Inc.,Technology,505.75
+JPM,JPMorgan Chase & Co.,Finance,198.45
+V,Visa Inc.,Finance,279.30
+MA,Mastercard Inc.,Finance,458.90
+JNJ,Johnson & Johnson,Healthcare,155.80
+UNH,UnitedHealth Group Inc.,Healthcare,524.60
+WMT,Walmart Inc.,Consumer,165.20
+PG,Procter & Gamble Co.,Consumer,162.45
+HD,Home Depot Inc.,Consumer,345.75

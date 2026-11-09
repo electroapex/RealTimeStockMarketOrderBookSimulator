@@ -1,0 +1,27 @@
+# Node / frontend
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+
+# C++ / backend build artifacts
+backend/build/
+build/
+cmake-build-*/
+*.o
+*.obj
+*.exe
+*.out
+*.a
+*.so
+*.dylib
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

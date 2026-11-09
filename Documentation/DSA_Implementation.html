@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSA Implementation — Real-Time Stock Market Order Book Simulator</title>
+<style>
+  @page {
+    size: A4;
+    margin: 2cm 2cm 2.2cm 2cm;
+    @top-right { content: "DSA Implementation"; font-size: 8pt; color: #8a8a8a; }
+    @bottom-center { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; color: #555; }
+  }
+  :root {
+    --navy: #1f3864; --navy-soft: #e8ecf4; --gold: #a67c1f; --gold-soft: #f6efe0;
+    --ink: #222; --mute: #555; --line: #c9c9c9; --bg: #fafafa;
+  }
+  html, body {
+    font-family: "Georgia", "Times New Roman", serif;
+    font-size: 10.5pt; line-height: 1.5; color: var(--ink); background: #fff;
+  }
+  h1, h2, h3 { color: var(--navy); page-break-after: avoid; }
+  h1 { font-size: 17pt; margin: 26pt 0 10pt; padding-bottom: 6pt; border-bottom: 2pt solid var(--gold); }
+  h2 { font-size: 13pt; margin: 18pt 0 6pt; padding-left: 8pt; border-left: 3pt solid var(--navy); }
+  h3 { font-size: 11.5pt; margin: 14pt 0 4pt; color: var(--gold); }
+  p { margin: 0 0 8pt; text-align: justify; }
+  ul, ol { margin: 0 0 8pt 20pt; padding: 0; }
+  li { margin-bottom: 3pt; }
+  code, pre { font-family: "Courier New", Courier, monospace; font-size: 9pt; }
+  code { background: var(--navy-soft); padding: 1pt 3pt; border-radius: 2pt; }
+  pre {
+    background: var(--bg); border: 0.5pt solid var(--line); border-left: 3pt solid var(--gold);
+    padding: 8pt 10pt; margin: 8pt 0; white-space: pre-wrap; word-wrap: break-word;
+    page-break-inside: avoid;
+  }
+  table { width: 100%; border-collapse: collapse; margin: 10pt 0 14pt; font-size: 9.5pt; page-break-inside: avoid; }
+  th, td { border: 0.5pt solid var(--line); padding: 5pt 7pt; vertical-align: top; text-align: left; }
+  th { background: var(--navy); color: #fff; }
+  tr:nth-child(even) td { background: var(--navy-soft); }
+  .note { background: var(--gold-soft); border-left: 3pt solid var(--gold); padding: 8pt 10pt; margin: 8pt 0; font-size: 9.5pt; }
+  .meta { color: var(--mute); font-size: 9.5pt; margin-bottom: 18pt; }
+  .title { text-align: center; padding-top: 3cm; page-break-after: always; }
+  .title h1 { font-size: 24pt; border: none; margin-bottom: 4pt; }
+  .title .sub { font-size: 14pt; color: var(--gold); margin-bottom: 1.5cm; }
+  .title .box { display: inline-block; text-align: left; line-height: 1.9; }
+  .toc { page-break-after: always; }
+  .toc ul { list-style: none; margin-left: 0; }
+  .toc li { padding: 2pt 0; border-bottom: 0.3pt dotted var(--line); }
+  .toc .sub { margin-left: 18pt; font-size: 10pt; }
+  @media screen {
+    html { background: #d6d6d6; }
+    body { max-width: 210mm; margin: 24px auto; padding: 2cm; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+  }
+  @media print { body { box-shadow: none; margin: 0; } }
+</style>
+</head>
+<body>
+
+<div class="title">
+  <div style="font-size:11pt;letter-spacing:2pt;color:#888;margin-bottom:1cm;">IMPLEMENTATION NOTE</div>
+  <h1>Data Structures and Algorithms</h1>
+  <div class="sub">Real-Time Stock Market Order Book Simulator</div>
+  <div class="box">
+    <p><strong>Scope:</strong> every custom DSA component that is written and used</p>
+    <p><strong>Backend:</strong> C++17 / Crow / MySQL</p>
+    <p><strong>Frontend:</strong> React / Redux Toolkit / Vite</p>
+    <p><strong>Date:</strong> 9 November 2026</p>
+  </div>
+</div>
+
+<div class="toc">
+  <h1>Contents</h1>
+  <ul>
+    <li>1. Purpose and rule: no orphan data structures</li>
+    <li>2. Summary table</li>
+    <li>3. Heap / Priority Queue</li>
+    <li>4. Binary Search Tree</li>
+    <li>5. Queue (FIFO)</li>
+    <li>6. Hash Table</li>
+    <li>7. Binary Search</li>
+    <li>8. Supporting structures in the 48-hour market-history pipeline</li>
+    <li>9. Complexity summary</li>
+    <li>10. File map</li>
+    <li>11. How to verify</li>
+  </ul>
+</div>
+
+<h1>1. Purpose and rule: no orphan data structures</h1>
+<p>The project contains a small DSA library in <code>backend/src/dsa/</code> and <code>frontend/src/dsa/</code>. A structure is only counted as implemented for the application when it is wired into a real code path that a user or the engine depends on. This document lists each topic, the concrete problem it solves on the backend, the concrete problem it solves on the frontend, and the exact files involved.</p>
+<div class="note">The rule for this pass was: <strong>no orphan DSA code</strong>. The frontend BST, Queue and Hash Table existed as a library but were not used by any page before; they are now used by the order book, the WebSocket event pipeline and the price-alert index. The Heap and binary search were already used and are documented here as well.</div>
+
+<h1>2. Summary table</h1>
+<table>
+<tr><th>Topic</th><th>Backend problem</th><th>Backend files</th><th>Frontend problem</th><th>Frontend files</th></tr>
+<tr><td>Heap / priority queue</td><td>Best bid/ask with price-time priority; next stop order to trigger</td><td><code>matching/MatchingEngine.*</code>, <code>dsa/data-structures/heap/Heap.hpp</code></td><td>Top five gainers, losers and most-active instruments without sorting the whole market</td><td><code>features/markets/marketSlice.js</code>, <code>dsa/data-structures/heap/Heap.js</code></td></tr>
+<tr><td>Binary Search Tree</td><td>Ordered price levels, depth aggregation and best-price traversal</td><td><code>orderbook/OrderBook.*</code>, <code>dsa/data-structures/bst/BinarySearchTree.hpp</code></td><td>Aggregate duplicate depth levels and return bids/asks in display order</td><td><code>features/order-book/orderBookSlice.js</code>, <code>dsa/data-structures/bst/BinarySearchTree.js</code></td></tr>
+<tr><td>Queue (FIFO)</td><td>Arrival order for price-time fairness in matching</td><td><code>matching/MatchingEngine.*</code>, <code>dsa/data-structures/queue/Queue.hpp</code></td><td>Buffer WebSocket events while a REST re-sync is in flight, then apply them in order</td><td><code>services/websocket/socket.js</code>, <code>dsa/data-structures/queue/Queue.js</code></td></tr>
+<tr><td>Hash Table</td><td>O(1) order lookup by id for cancel/status changes</td><td><code>matching/MatchingEngine.*</code>, <code>dsa/data-structures/hash-table/HashTable.hpp</code></td><td>O(1) price-alert lookup by symbol on every quote tick</td><td><code>features/alerts/alertsSlice.js</code>, <code>services/websocket/socket.js</code>, <code>dsa/data-structures/hash-table/HashTable.js</code></td></tr>
+<tr><td>Binary search</td><td>Validate a symbol against the sorted instrument list</td><td><code>market/MarketData.cpp</code>, <code>dsa/algorithms/searching/binarySearch.hpp</code></td><td>Find the selected instrument in the symbol-sorted list</td><td><code>features/markets/marketSlice.js</code>, <code>dsa/algorithms/searching/binarySearch.js</code></td></tr>
+</table>
+
+<h1>3. Heap / Priority Queue</h1>
+<h2>3.1 Backend: price-time priority and stop triggers</h2>
+<p>Each instrument keeps a bid heap and an ask heap. The bid heap returns the highest price first and, for equal prices, the earliest order; the ask heap returns the lowest price first with the same time tie-break. That is exactly the price-time priority rule an exchange needs, and it is why the matching engine never scans the whole book to find the best order. The engine also keeps two stop-order heaps: buy stops ordered by the lowest trigger first, and sell stops ordered by the highest trigger first. On each price update the engine peeks the best stop; because the heap is ordered by trigger, a non-triggered root proves that no other stop can trigger, so one comparison per tick is enough.</p>
+<p><strong>Files:</strong> <code>backend/src/dsa/data-structures/heap/Heap.hpp</code>, <code>backend/src/matching/MatchingEngine.hpp</code>, <code>backend/src/matching/MatchingEngine.cpp</code>.</p>
+<p><strong>Real problem solved:</strong> a market or limit order must execute against the best available counter-party immediately, and a stop order must activate as soon as its trigger is reached. A linear scan would be O(n) per order; the heap makes insert and remove-best O(log n) and peek O(1).</p>
+
+<h2>3.2 Frontend: top-N market movers</h2>
+<p>The market slice ranks all instruments by <code>changePercent</code> and by simulator volume. Instead of sorting the full list for each of the three rankings, it inserts each quoted instrument into a comparator-driven Heap and removes only the first five. The same code powers the Dashboard gainers/losers tabs and the Market Activity page.</p>
+<p><strong>Files:</strong> <code>frontend/src/dsa/data-structures/heap/Heap.js</code>, <code>frontend/src/features/markets/marketSlice.js</code> (<code>topFive</code>, <code>selectTopGainers</code>, <code>selectTopLosers</code>, <code>selectMostActive</code>).</p>
+<p><strong>Real problem solved:</strong> the UI needs a small leaderboard from a changing list on every quote update. A heap gives O(n log k) selection with k = 5 and avoids re-sorting the market on every render.</p>
+
+<h1>4. Binary Search Tree</h1>
+<h2>4.1 Backend: ordered price levels and depth</h2>
+<p>The order book stores one BST node per price level, keyed by price. The node value holds the aggregated quantity at that price. Inserting an order finds or creates the level in O(log n) average time; an in-order traversal returns the levels sorted, which is used for depth snapshots and for the best bid/ask. Bids are returned best-first (descending) and asks best-first (ascending), so the UI receives a book in the order it displays.</p>
+<p><strong>Files:</strong> <code>backend/src/dsa/data-structures/bst/BinarySearchTree.hpp</code>, <code>backend/src/orderbook/OrderBook.hpp</code>, <code>backend/src/orderbook/OrderBook.cpp</code>.</p>
+<p><strong>Real problem solved:</strong> depth is a price-ordered map, not a flat list. The tree keeps levels ordered and aggregates quantity per price without sorting on every snapshot.</p>
+
+<h2>4.2 Frontend: defensive depth aggregation</h2>
+<p>The order book slice now builds a BST from each raw side of the depth payload. If two rows share a price, their quantities are merged; the tree's in-order traversal then produces ascending asks and, after reversal, descending bids. A running cumulative total is added after the traversal. This means the frontend does not assume the backend has pre-aggregated every level, and the displayed depth is always sorted even if an update contains duplicate prices.</p>
+<p><strong>Files:</strong> <code>frontend/src/dsa/data-structures/bst/BinarySearchTree.js</code>, <code>frontend/src/features/order-book/orderBookSlice.js</code> (<code>withCumulative</code>).</p>
+<p><strong>Real problem solved:</strong> an order book must show one row per price, best price first, with correct cumulative depth. The BST is the structure that guarantees both aggregation and ordering.</p>
+
+<h1>5. Queue (FIFO)</h1>
+<h2>5.1 Backend: fair arrival order</h2>
+<p>Every incoming order enters a FIFO queue before matching. The matching engine processes the queue in arrival order, and each order carries a sequence number. Equal-price orders are therefore matched by time priority, which is the fairness rule of a real exchange. The queue uses a head index and periodic compaction, so dequeue is amortised O(1) instead of shifting the whole vector.</p>
+<p><strong>Files:</strong> <code>backend/src/dsa/data-structures/queue/Queue.hpp</code>, <code>backend/src/matching/MatchingEngine.hpp</code>, <code>backend/src/matching/MatchingEngine.cpp</code>.</p>
+<p><strong>Real problem solved:</strong> two orders at the same price must not be reordered by a data structure. FIFO plus a sequence number gives deterministic time priority.</p>
+
+<h2>5.2 Frontend: ordered WebSocket processing during re-sync</h2>
+<p>The WebSocket client now pushes every parsed message into a FIFO Queue. Normally the queue is drained immediately, one message at a time. When a gap in <code>eventId</code> is detected, or when the server sends <code>hello</code>, the client starts a REST re-sync and leaves later messages in the queue. When the snapshot finishes, the queue is drained in arrival order. This prevents an event that arrived during the re-sync from being applied before the snapshot and then overwritten by older REST data.</p>
+<p><strong>Files:</strong> <code>frontend/src/dsa/data-structures/queue/Queue.js</code>, <code>frontend/src/services/websocket/socket.js</code> (<code>eventQueue</code>, <code>drainQueue</code>, <code>startSync</code>).</p>
+<p><strong>Real problem solved:</strong> real-time clients must not race a REST snapshot. The queue is the ordering boundary between "snapshot" and "events after the snapshot".</p>
+
+<h1>6. Hash Table</h1>
+<h2>6.1 Backend: O(1) order lookup</h2>
+<p>The matching engine keeps every live order in a hash table keyed by order id. Cancel, status lookup and counter-party updates find the order in average O(1) time without scanning the heaps or the BST. The table uses separate chaining with a fixed bucket count, which is enough for this simulator and keeps the implementation readable for coursework.</p>
+<p><strong>Files:</strong> <code>backend/src/dsa/data-structures/hash-table/HashTable.hpp</code>, <code>backend/src/matching/MatchingEngine.hpp</code>, <code>backend/src/matching/MatchingEngine.cpp</code>.</p>
+<p><strong>Real problem solved:</strong> cancelling or updating one order must not depend on the size of the book. The id index makes that operation independent of price levels and queue length.</p>
+
+<h2>6.2 Frontend: alert index by symbol</h2>
+<p>Price alerts are stored in a list, but every incoming quote only needs the alerts for its own symbol. The alerts slice now builds a hash table keyed by symbol and memoises it on the alert list. The WebSocket handler asks the index for <code>quote.symbol</code> instead of scanning every alert on every tick. The index is rebuilt only when alerts are added, removed, re-armed or triggered.</p>
+<p><strong>Files:</strong> <code>frontend/src/dsa/data-structures/hash-table/HashTable.js</code>, <code>frontend/src/features/alerts/alertsSlice.js</code> (<code>selectAlertsIndex</code>), <code>frontend/src/services/websocket/socket.js</code> (<code>evaluateAlerts</code>).</p>
+<p><strong>Real problem solved:</strong> alert evaluation runs on every price tick. Without an index the cost grows with the total number of alerts; with the hash table it grows with the number of alerts for the symbol that actually moved.</p>
+
+<h1>7. Binary Search</h1>
+<h2>7.1 Backend: symbol validation</h2>
+<p>The market-data service sorts the instrument symbols once at start-up. <code>hasInstrument</code> then uses binary search to validate a requested symbol in O(log n). Every order and market-history request passes through this check, so an unknown symbol is rejected before it reaches the matching engine or the database.</p>
+<p><strong>Files:</strong> <code>backend/src/dsa/algorithms/searching/binarySearch.hpp</code>, <code>backend/src/market/MarketData.cpp</code> (<code>hasInstrument</code>).</p>
+<p><strong>Real problem solved:</strong> a symbol lookup happens on every order and every history request. Binary search over a sorted list is simple, allocation-free and faster than a linear scan for a realistic instrument list.</p>
+
+<h2>7.2 Frontend: selected-symbol lookup</h2>
+<p>The market entity adapter keeps instruments sorted by symbol. <code>selectStockBySymbol</code> uses the shared binary-search function to find the selected instrument in that sorted list. The Dashboard, Trade Desk and Instrument pages all use this selector.</p>
+<p><strong>Files:</strong> <code>frontend/src/dsa/algorithms/searching/binarySearch.js</code>, <code>frontend/src/features/markets/marketSlice.js</code> (<code>selectStockBySymbol</code>).</p>
+<p><strong>Real problem solved:</strong> the selected symbol is read on every render of the main pages. Binary search gives O(log n) lookup over a list that is already sorted for display.</p>
+
+<h1>8. Supporting structures in the 48-hour market-history pipeline</h1>
+<p>The custom DSA library is not the only data-structure work in the project. The market-history feature uses the following standard-library structures:</p>
+<ul>
+  <li><strong>Deque per symbol</strong> (<code>std::deque&lt;QuotePoint&gt;</code>) in <code>backend/src/market/MarketData.hpp</code>: appends the latest one-minute observation at the back and prunes points older than the configured window from the front. A deque is the right choice because both ends are used and the window is rolling.</li>
+  <li><strong>Sorted symbol vector</strong> (<code>std::vector&lt;std::string&gt;</code>) in <code>MarketDataService</code>: built once, then searched with binary search.</li>
+  <li><strong>Map of symbol to quote/deque</strong> (<code>std::map</code>): gives deterministic iteration and stable per-symbol storage without a hash-table dependency in the public API.</li>
+  <li><strong>One-minute bucketing</strong> in <code>appendHistoryLocked</code>: ticks inside the same minute update the last point instead of growing the series, so 48 hours stays at roughly 2,880 points per symbol. Older points are removed by age and by capacity, which is the "replace temporary data without deleting the 48-hour history" rule.</li>
+</ul>
+
+<h1>9. Complexity summary</h1>
+<table>
+<tr><th>Operation</th><th>Structure</th><th>Average</th><th>Worst</th></tr>
+<tr><td>Insert order / remove best bid or ask</td><td>Heap</td><td>O(log n)</td><td>O(log n)</td></tr>
+<tr><td>Peek best bid, ask or stop trigger</td><td>Heap</td><td>O(1)</td><td>O(1)</td></tr>
+<tr><td>Insert/find/remove a price level</td><td>BST</td><td>O(log n)</td><td>O(n) unbalanced</td></tr>
+<tr><td>In-order depth traversal</td><td>BST</td><td>O(n)</td><td>O(n)</td></tr>
+<tr><td>Enqueue / dequeue an order or event</td><td>Queue</td><td>O(1) amortised</td><td>O(1) amortised</td></tr>
+<tr><td>Find an order by id</td><td>Hash table</td><td>O(1)</td><td>O(n)</td></tr>
+<tr><td>Find a symbol</td><td>Binary search</td><td>O(log n)</td><td>O(log n)</td></tr>
+<tr><td>Append/prune a history point</td><td>Deque</td><td>O(1) amortised</td><td>O(1) amortised</td></tr>
+</table>
+
+<h1>10. File map</h1>
+<table>
+<tr><th>File</th><th>Role</th></tr>
+<tr><td><code>backend/src/dsa/data-structures/heap/Heap.hpp</code></td><td>Binary heap used by matching and stop heaps</td></tr>
+<tr><td><code>backend/src/dsa/data-structures/bst/BinarySearchTree.hpp</code></td><td>Ordered price levels in the order book</td></tr>
+<tr><td><code>backend/src/dsa/data-structures/queue/Queue.hpp</code></td><td>FIFO arrival queue in the matching engine</td></tr>
+<tr><td><code>backend/src/dsa/data-structures/hash-table/HashTable.hpp</code></td><td>Order-id index in the matching engine</td></tr>
+<tr><td><code>backend/src/dsa/algorithms/searching/binarySearch.hpp</code></td><td>Symbol validation over sorted instruments</td></tr>
+<tr><td><code>backend/src/matching/MatchingEngine.*</code></td><td>Heap, BST-independent matching, queue and hash-table integration</td></tr>
+<tr><td><code>backend/src/orderbook/OrderBook.*</code></td><td>BST price-level integration</td></tr>
+<tr><td><code>backend/src/market/MarketData.*</code></td><td>Binary search, rolling deque history and local persistence</td></tr>
+<tr><td><code>frontend/src/dsa/data-structures/heap/Heap.js</code></td><td>Top-N market rankings</td></tr>
+<tr><td><code>frontend/src/dsa/data-structures/bst/BinarySearchTree.js</code></td><td>Depth aggregation and ordering</td></tr>
+<tr><td><code>frontend/src/dsa/data-structures/queue/Queue.js</code></td><td>WebSocket event buffering during re-sync</td></tr>
+<tr><td><code>frontend/src/dsa/data-structures/hash-table/HashTable.js</code></td><td>Alert index by symbol</td></tr>
+<tr><td><code>frontend/src/dsa/algorithms/searching/binarySearch.js</code></td><td>Selected-symbol lookup</td></tr>
+<tr><td><code>frontend/src/features/markets/marketSlice.js</code></td><td>Heap rankings, binary-search selector, 48-hour history state</td></tr>
+<tr><td><code>frontend/src/features/order-book/orderBookSlice.js</code></td><td>BST depth aggregation</td></tr>
+<tr><td><code>frontend/src/features/alerts/alertsSlice.js</code></td><td>Hash-table alert index</td></tr>
+<tr><td><code>frontend/src/services/websocket/socket.js</code></td><td>Queue-based event pipeline and alert lookup</td></tr>
+</table>
+
+<h1>11. How to verify</h1>
+<p>The project is checked with the normal build and lint commands; no server or database is required for the static checks:</p>
+<pre>cmake --build backend/build -j $(nproc)
+cd frontend &amp;&amp; npm run build
+cd frontend &amp;&amp; npm run lint</pre>
+<p>The backend and frontend builds must succeed. Lint must report no errors; the only expected warning is the pre-existing <code>Markets.jsx</code> effect warning. The 48-hour history persistence can be checked without the HTTP server by constructing <code>MarketDataService</code> with <code>MARKET_DATA_MODE=simulated</code>, calling <code>stop()</code> to write the file, and constructing a second instance with the same <code>MARKET_HISTORY_FILE</code> to confirm the series reloads and points older than the window are pruned.</p>
+
+<p style="margin-top:24pt;color:#555;font-size:9pt;">Companion document: <code>Project_Documentation.html</code> (architecture, REST API, database, verification and limitations). This file is standalone and intentionally covers only the DSA implementation.</p>
+
+</body>
+</html>

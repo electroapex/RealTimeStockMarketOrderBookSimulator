@@ -1,0 +1,130 @@
+/**
+ * @file Application.cpp
+ *
+ * Application bootstrap and server startup logic.
+ */
+
+#include "app/Application.hpp"
+
+#include "database/schema/Schema.hpp"
+#include "routes/health/HealthRoutes.hpp"
+#include "routes/market/MarketRoutes.hpp"
+#include "routes/orders/OrderRoutes.hpp"
+#include "serialization/Json.hpp"
+#include "util/TimeUtil.hpp"
+#include "websocket/WebSocketRoutes.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+
+#ifndef STOCKSIM_INSTRUMENTS_FILE
+#define STOCKSIM_INSTRUMENTS_FILE "backend/config/instruments.csv"
+#endif
+
+namespace app {
+
+namespace {
+
+/** Load the instrument list (INSTRUMENTS_FILE overrides the build-time default). */
+std::vector<market::Instrument> loadInstrumentsOrThrow() {
+    const char* override = std::getenv("INSTRUMENTS_FILE");
+    std::string path = (override != nullptr && override[0] != '\0') ? override : STOCKSIM_INSTRUMENTS_FILE;
+    std::vector<market::Instrument> instruments;
+    std::string error;
+    if (!market::loadInstruments(path, instruments, error)) throw std::runtime_error(error);
+    return instruments;
+}
+
+}  // namespace
+
+Application::Application(const config::Config& cfg)
+    : config_(cfg),
+      dbConfig_(database::loadDatabaseConfig()),
+      orderRepo_(db_),
+      tradeRepo_(db_),
+      marketData_(loadInstrumentsOrThrow(), market::loadMarketConfig()),
+      trading_(engine_, db_, orderRepo_, tradeRepo_, wsManager_, marketData_),
+      bots_(trading_, marketData_, wsManager_) {}
+
+bool Application::recoverState(std::string& error) {
+    std::vector<orderbook::Order> open;
+    if (!orderRepo_.findOpen(open, error)) return false;
+    std::size_t recovered = 0, droppedBots = 0;
+    for (const auto& order : open) {
+        if (order.source == "bot") {
+            // Market-maker quotes are regenerated around the current price on
+            // startup; restoring stale ones would leave the book out of date.
+            orderbook::Order cancelled = order;
+            cancelled.status = "cancelled";
+            cancelled.updatedAtMs = util::nowMs();
+            if (!orderRepo_.save(cancelled, error)) return false;
+            ++droppedBots;
+            continue;
+        }
+        engine_.recoverOrder(order);
+        ++recovered;
+    }
+
+    // Ids are derived from these counters, so a restart must continue after
+    // the highest stored id (open or closed) or new orders would collide.
+    long long lastOrder = 0, lastTrade = 0;
+    if (!orderRepo_.maxIdNumber(lastOrder, error) || !tradeRepo_.maxIdNumber(lastTrade, error)) return false;
+    engine_.setSequences(lastOrder, lastTrade);
+    std::cout << "Recovered " << recovered << " open order(s), dropped " << droppedBots
+              << " stale bot order(s); next order ORD-" << lastOrder + 1
+              << ", next trade TRD-" << lastTrade + 1 << "\n";
+    return true;
+}
+
+bool Application::run() {
+    std::string error;
+    std::cout << "Connecting to MySQL at " << dbConfig_.host << ":" << dbConfig_.port << "...\n";
+    if (!db_.connect(dbConfig_.host, dbConfig_.port, dbConfig_.database, dbConfig_.user,
+                     dbConfig_.password, error)) {
+        std::cerr << "Database connection failed: " << error << "\n"
+                  << "The backend needs MySQL/MariaDB to store orders and trades. "
+                     "Check DB_HOST, DB_PORT, DB_NAME, DB_USER and DB_PASSWORD.\n";
+        return false;
+    }
+    if (!database::Schema::initialize(db_, error)) {
+        std::cerr << "Database schema initialization failed: " << error << "\n";
+        return false;
+    }
+    if (!recoverState(error)) {
+        std::cerr << "Recovering state from the database failed: " << error << "\n";
+        return false;
+    }
+    std::cout << "Database ready.\n";
+
+    auto status = marketData_.status();
+    std::cout << "Market data: " << status.description << "\n";
+    if (!status.note.empty()) std::cout << "  note: " << status.note << "\n";
+
+    marketData_.setQuoteCallback([this](const market::Quote& quote, const market::Status& current) {
+        wsManager_.broadcast("market.price_update", serialization::quoteToJson(quote, current));
+        if (quote.hasData) {
+            // Keep resting liquidity around the price so market orders execute,
+            // then let the new price reach any waiting stop orders.
+            trading_.ensureLiquidity(quote.symbol, quote.price);
+            trading_.onPrice(quote.symbol, quote.price);
+        }
+    });
+    marketData_.start();
+
+    registerRoutes();
+    std::cout << "Server listening on " << config_.host() << ":" << config_.port() << "\n";
+    app_.bindaddr(config_.host()).port(config_.port()).multithreaded().run();
+    bots_.stop();
+    marketData_.stop();
+    return true;
+}
+
+void Application::registerRoutes() {
+    routes::HealthRoutes::registerRoutes(app_, db_, marketData_, wsManager_);
+    routes::OrderRoutes::registerRoutes(app_, engine_, db_, orderRepo_, tradeRepo_, marketData_, trading_, bots_);
+    routes::MarketRoutes::registerRoutes(app_, marketData_, tradeRepo_);
+    websocket::WebSocketRoutes::registerRoutes(app_, wsManager_);
+}
+
+}  // namespace app

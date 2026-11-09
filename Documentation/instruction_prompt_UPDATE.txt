@@ -1,0 +1,25 @@
+# PATCH FOR /home/huzaifa/real_time_stock_instruction_prompt/instruction_prompt.txt
+# The original file was not accessible from the sandbox, so it was NOT edited.
+# Paste this section into the file ABOVE the [CURRENT TASK PROMPT] section (that section must stay last).
+
+## VERIFIED PROJECT STATE (updated 2026-11-07)
+
+Architecture (all verified by running it):
+- Backend C++17/Crow. Startup: connect MySQL -> create/migrate schema -> recover open orders + id counters -> start MarketDataService -> serve. Refuses to start without a database.
+- MatchingEngine (backend/src/matching): dsa::Queue (arrival), per-symbol dsa::Heap bids/asks (price-time priority), dsa::HashTable (orders by id), OrderBook BST price levels. submitOrder(order, persist, ...) matches, runs the persist callback INSIDE one DB transaction, and rolls the engine back via an undo journal if persistence fails (API -> 503). Events are published only after commit.
+- Order statuses: pending, partially_filled, filled, cancelled. A market order's unfilled remainder is cancelled and keeps its filled quantity. Trades execute at the resting price and record takerSide.
+- Time: epoch ms in C++, DATETIME(3) UTC in MySQL (session time_zone '+00:00'), ISO-8601 'Z' in JSON. Fields: placedAt, updatedAt, executedAt. DATE_FORMAT %f is microseconds: parse the first 3 digits only.
+- Market data (backend/src/market): MARKET_DATA_MODE auto|live|simulated; Finnhub /quote through curl (fork/exec, -K - stdin config); otherwise deterministic simulation, always labelled SIMULATED. Never silently falls back from live to simulation.
+- WebSocket /ws envelope {type,eventId,timestamp,data}; hello carries baseline eventId; types market.price_update, order.update (every changed order), trade.executed, orderbook.update.
+- Frontend: REST snapshot (features/realtime/loadInitialData.js) then WS (services/websocket/socket.js: dedupe by eventId, gap -> REST re-sync, exponential reconnect 1-15 s). No mock data anywhere. Null-safe formatters in utils/format.js. Per-symbol order books.
+- Portfolio: there is no account model; /api/portfolio reports executed activity per instrument.
+- DSA dirs: backend/src/dsa/{data-structures,algorithms}, frontend/src/dsa/{data-structures,algorithms}. binarySearch used by MarketDataService::hasInstrument and selectStockBySymbol. JS BST/Queue/HashTable are unused by pages.
+
+New modules: util/TimeUtil, util/HttpClient, serialization/Json, market/MarketData, websocket/WebSocketManager, routes/{health,market,orders}, database/{connection,schema,repositories}.
+Env vars: BACKEND_HOST, BACKEND_PORT(8081), FRONTEND_PORT, DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, MARKET_DATA_MODE, FINNHUB_API_KEY, FINNHUB_BASE_URL, MARKET_POLL_INTERVAL_MS, INSTRUMENTS_FILE. The backend does NOT read .env itself; `npm run dev:backend` exports it first. .env.example lists names only (created at the user's explicit request; the "never change .env*" rule still applies to real .env files).
+Commands: npm run build:backend | dev | build; cd frontend && npm run build && npm run lint; node scripts/verify-backend.mjs (Node 22+, needs running backend + DB_CLI; places real orders: dev DB only).
+Migration: Schema::migrate (automatic, idempotent, non-destructive); manual reference backend/migrations/001_utc_timestamps.sql (run once, old schema only).
+
+Decisions: transaction + engine rollback; publish only after commit; stale-write guard in tradingSlice by updatedAt; keep git commands OFF; servers only when the user explicitly asks, and kill them afterwards.
+
+Remaining issues: live Finnhub path tested only against a local mock; no accounts/balances; stop/stop-limit, IOC/FOK, candles, price alerts, opt-in liquidity bots, depth chart and CSV export are implemented (no take-profit/trailing stops); candles come from stored trades, not exchange history; the backend reads .env itself; one known oxlint warning (Markets.jsx set-state-in-effect).
