@@ -52,7 +52,7 @@ Not used: Docker, PostgreSQL, Redis, Kafka. No user accounts or authentication.
 ```text
 backend/
   CMakeLists.txt
-  config/instruments.csv          instrument universe (symbol, name, sector, reference price)
+  config/instruments.json         instrument universe (symbol, name, sector, reference price, currency)
   data/historical/                downloaded 1-minute CSVs + manifest (gitignored)
   migrations/001_utc_timestamps.sql   reference copy of the automatic migration
   src/
@@ -223,7 +223,7 @@ Historical candle endpoint clips to `virtualTimeMs - 60_000` so no future candle
 `market_data_ingestion/` is a standalone Python 3 utility (standard library only) that downloads official one-minute OHLCV history into `backend/data/historical/`. It is independent of the C++ backend at runtime; the replay engine that consumes these files is a later phase.
 
 - **Crypto:** Binance Data Collection (`data.binance.vision`) monthly and daily 1 m Kline archives for `BTCUSDT` and `ETHUSDT`, with the published `.CHECKSUM` verified before an archive is parsed or cached.
-- **Equities:** Polygon.io aggregates (`/v2/aggs/ticker/.../range/1/minute/...`) for `AAPL` and `GOOGL`. The other instruments from `backend/config/instruments.csv` are already listed in `config.json` and can be enabled individually.
+- **Equities:** Polygon.io aggregates (`/v2/aggs/ticker/.../range/1/minute/...`) for `AAPL` and `GOOGL`. The other instruments from `backend/config/instruments.json` are already listed in `config.json` and can be enabled individually.
 - **Output:** one file per asset, `backend/data/historical/<SYMBOL>_1m.json`, with `symbol`, `timeframe`, `metadata` and a `data` array of `{timestamp, open, high, low, close, volume}` (timestamp in UTC epoch minutes), ascending, validated and deduplicated. `manifest.json` records provider, dataset and instrument mapping, quote asset, interval, coverage, row count, SHA-256, license and the last successful update.
 - **Window:** one calendar year, enforced per asset. Incremental runs start at the latest stored timestamp minus a five-minute overlap and request only what is missing; a failed provider call never overwrites an existing valid dataset.
 - **Licensing:** provider terms are non-commercial and do not permit public redistribution. `backend/data/historical/` is gitignored; only the utility, configuration and documentation are committed.

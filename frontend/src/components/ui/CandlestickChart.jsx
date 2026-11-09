@@ -8,6 +8,7 @@
  * the theme are preserved across data refreshes.
  */
 import { useEffect, useRef, useState } from 'react';
+import { useAppSelector } from '../../app/store/hooks';
 import { createChart, CandlestickSeries, HistogramSeries } from 'lightweight-charts';
 import { api } from '../../services/api/client';
 import { formatCurrency } from '../../utils/format';
@@ -58,6 +59,8 @@ function chartOptions({ height, width }) {
 }
 
 export function CandlestickChart({ symbol, height = 320 }) {
+    const marketStatus = useAppSelector((s) => s.marketDataMode.status);
+    const isHistorical = marketStatus?.mode === 'historical';
     const containerRef = useRef(null);
     const chartRef = useRef(null);
     const candleSeriesRef = useRef(null);
@@ -137,29 +140,31 @@ export function CandlestickChart({ symbol, height = 320 }) {
         async function load() {
             setError('');
             const tf = TIMEFRAMES.find((t) => t.value === timeframe) || TIMEFRAMES[0];
-            try {
-                const data = await api.getHistoricalCandles(symbol, timeframe, 0, 0, 500);
-                const list = Array.isArray(data?.candles) ? data.candles : [];
-                if (cancelled) return;
-                if (list.length > 0) {
-                    setCandles(list);
-                    return;
-                }
-                throw new Error('no historical candles');
-            } catch {
+            if (isHistorical) {
                 try {
-                    const data = await api.getCandles(symbol, tf.seconds);
+                    const data = await api.getHistoricalCandles(symbol, timeframe, 0, 0, 500);
                     const list = Array.isArray(data?.candles) ? data.candles : [];
                     if (cancelled) return;
-                    setCandles(list);
-                } catch (e) {
-                    if (!cancelled) { setCandles([]); setError(e.message || 'Failed to load candles'); }
+                    if (list.length > 0) {
+                        setCandles(list);
+                        return;
+                    }
+                } catch {
+                    // Fall through to trade-based candles.
                 }
+            }
+            try {
+                const data = await api.getCandles(symbol, tf.seconds);
+                const list = Array.isArray(data?.candles) ? data.candles : [];
+                if (cancelled) return;
+                setCandles(list);
+            } catch (e) {
+                if (!cancelled) { setCandles([]); setError(e.message || 'Failed to load candles'); }
             }
         }
         load();
         return () => { cancelled = true; };
-    }, [symbol, timeframe]);
+    }, [symbol, timeframe, isHistorical]);
 
     // Push data into the chart.
     useEffect(() => {

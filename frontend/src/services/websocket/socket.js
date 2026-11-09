@@ -21,7 +21,7 @@ import { simulationStatus } from '../../features/simulation/simulationSlice';
 import { setReplayStatus } from '../../features/replay/replaySlice';
 import { alertTriggered, alertIsReached, selectAlertsIndex } from '../../features/alerts/alertsSlice';
 import { setConnectionStatus, recordEvent } from '../../features/realtime/realtimeSlice';
-import { Queue } from '../../dsa';
+import { Queue } from '../../dsa/data-structures/queue/Queue.js';
 
 const MIN_RETRY_MS = 1000;
 const MAX_RETRY_MS = 15000;
@@ -174,6 +174,14 @@ export function connectWebSocket(dispatch, onConnected, getState) {
     return () => {
         shouldReconnect = false;
         if (retryTimer) clearTimeout(retryTimer);
-        if (socket) socket.close();
+        if (socket) {
+            // Avoid "closed before established" console noise during fast
+            // mount/unmount (React StrictMode) or when the backend is down.
+            socket.onopen = null;
+            socket.onmessage = null;
+            socket.onclose = null;
+            socket.onerror = null;
+            try { socket.close(); } catch { /* ignore */ }
+        }
     };
 }

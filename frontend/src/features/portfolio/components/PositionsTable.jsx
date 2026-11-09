@@ -4,7 +4,12 @@
  * The simulator has no accounts, so there are no holdings; each row is the
  * trade activity the backend has stored for one instrument.
  */
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../../../components/ui/Table';
+import { Table } from '../../../components/ui/table/Table.jsx';
+import { TableHeader } from '../../../components/ui/table/TableHeader.jsx';
+import { TableBody } from '../../../components/ui/table/TableBody.jsx';
+import { TableRow } from '../../../components/ui/table/TableRow.jsx';
+import { TableHead } from '../../../components/ui/table/TableHead.jsx';
+import { TableCell } from '../../../components/ui/table/TableCell.jsx';
 import { EmptyState } from '../../../components/ui/EmptyState';
 import { formatCurrency } from '../../../utils/format';
 

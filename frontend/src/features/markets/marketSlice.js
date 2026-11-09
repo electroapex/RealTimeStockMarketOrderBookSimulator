@@ -10,7 +10,8 @@
  * extended by live quotes.
  */
 import { createSlice, createEntityAdapter, createAsyncThunk, createSelector } from '@reduxjs/toolkit';
-import { Heap, binarySearch } from '../../dsa';
+import { Heap } from '../../dsa/data-structures/heap/Heap.js';
+import { binarySearch } from '../../dsa/algorithms/searching/binarySearch.js';
 import { api } from '../../services/api/client';
 
 const marketAdapter = createEntityAdapter({

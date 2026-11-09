@@ -33,6 +33,9 @@ bool TradingService::persist(const matching::MatchResult& result, std::string& e
         for (const auto& trade : result.trades) {
             if (!trades_.insert(trade, err)) return false;
         }
+        for (const auto& trade : result.trades) {
+            if (!portfolio_.applyTradeTx(trade, err)) return false;
+        }
         return true;
     }, error);
 }
@@ -49,6 +52,31 @@ void TradingService::publish(const matching::MatchResult& result) {
         if (updated.hasData || updated.hasLastTrade) {
             ws_.broadcastAt("market.price_update", marketData_.eventTimestampMs(),
                             serialization::quoteToJson(updated, marketData_.status()));
+        }
+    }
+    if (!result.trades.empty()) {
+        std::string err;
+        auto snap = portfolio_.snapshot("USD", err);
+        if (err.empty()) {
+            crow::json::wvalue data;
+            data["cashBalance"] = snap.cashBalance;
+            data["totalValue"] = snap.totalValue;
+            data["totalUnrealizedPnl"] = snap.totalUnrealizedPnl;
+            data["fxStale"] = snap.fxStale;
+            crow::json::wvalue::list holdings;
+            for (const auto& h : snap.holdings) {
+                crow::json::wvalue item;
+                item["symbol"] = h.symbol;
+                item["currency"] = h.currency;
+                item["quantity"] = h.quantity;
+                item["avgPrice"] = h.avgPrice;
+                item["marketPrice"] = h.marketPrice;
+                item["marketValue"] = h.marketValue;
+                item["unrealizedPnl"] = h.unrealizedPnl;
+                holdings.push_back(std::move(item));
+            }
+            data["holdings"] = crow::json::wvalue(std::move(holdings));
+            ws_.broadcast("portfolio.update", std::move(data));
         }
     }
 }

@@ -7,7 +7,7 @@
  * triggered once and raises a notification.
  */
 import { createSlice, createSelector } from '@reduxjs/toolkit';
-import { HashTable } from '../../dsa';
+import { HashTable } from '../../dsa/data-structures/hash-table/HashTable.js';
 
 const STORAGE_KEY = 'orderbook.priceAlerts.v1';
 

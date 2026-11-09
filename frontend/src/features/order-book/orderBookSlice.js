@@ -7,7 +7,7 @@
  * it afterwards. Levels arrive best-first and get running cumulative totals.
  */
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { BinarySearchTree } from '../../dsa';
+import { BinarySearchTree } from '../../dsa/data-structures/bst/BinarySearchTree.js';
 import { api } from '../../services/api/client';
 
 /**

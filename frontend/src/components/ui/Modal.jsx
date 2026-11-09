@@ -2,10 +2,12 @@
  * Modal — dialog overlay.
  */
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 const maxWidthClasses = {
     sm: 'max-w-sm',
     md: 'max-w-lg',
     lg: 'max-w-2xl',
+    full: 'max-w-[95vw]',
 };
 export function Modal({ isOpen, onClose, title, children, maxWidth = 'md' }) {
     useEffect(() => {
@@ -20,8 +22,8 @@ export function Modal({ isOpen, onClose, title, children, maxWidth = 'md' }) {
     }, [isOpen, onClose]);
     if (!isOpen)
         return null;
-    return (<div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,0,0,0.5)] p-4" onClick={onClose}>
-      <div className={`w-full ${maxWidthClasses[maxWidth]} rounded-2xl border border-[var(--line)] bg-[var(--card)] shadow-[var(--shadow)]`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+    return createPortal((<div className="fixed inset-0 z-[100] flex items-center justify-center bg-[rgba(0,0,0,0.5)] p-4" onClick={onClose}>
+      <div className={`relative z-[110] w-full ${maxWidthClasses[maxWidth]} rounded-2xl border border-[var(--line)] bg-[var(--card)] shadow-[var(--shadow)]`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         {title && (<div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
             <h2 className="font-display text-[15px] font-bold text-[var(--ink)]">{title}</h2>
             <button onClick={onClose} className="rounded-[10px] p-1.5 text-[var(--ink-faint)] transition-colors hover:bg-[var(--bg2)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--gold)]" aria-label="Close dialog">
@@ -32,5 +34,5 @@ export function Modal({ isOpen, onClose, title, children, maxWidth = 'md' }) {
           </div>)}
         <div className="p-5">{children}</div>
       </div>
-    </div>);
+    </div>), document.body);
 }

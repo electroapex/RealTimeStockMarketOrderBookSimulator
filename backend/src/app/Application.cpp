@@ -10,6 +10,7 @@
 #include "routes/health/HealthRoutes.hpp"
 #include "routes/market/MarketRoutes.hpp"
 #include "routes/orders/OrderRoutes.hpp"
+#include "routes/portfolio/PortfolioRoutes.hpp"
 #include "routes/replay/ReplayRoutes.hpp"
 #include "serialization/Json.hpp"
 #include "util/TimeUtil.hpp"
@@ -20,7 +21,7 @@
 #include <stdexcept>
 
 #ifndef STOCKSIM_INSTRUMENTS_FILE
-#define STOCKSIM_INSTRUMENTS_FILE "backend/config/instruments.csv"
+#define STOCKSIM_INSTRUMENTS_FILE "backend/config/instruments.json"
 #endif
 
 namespace app {
@@ -45,7 +46,9 @@ Application::Application(const config::Config& cfg)
       orderRepo_(db_),
       tradeRepo_(db_),
       marketData_(loadInstrumentsOrThrow(), market::loadMarketConfig()),
-      trading_(engine_, db_, orderRepo_, tradeRepo_, wsManager_, marketData_),
+      fxService_(db_),
+      portfolio_(db_, orderRepo_, marketData_, fxService_),
+      trading_(engine_, db_, orderRepo_, tradeRepo_, wsManager_, marketData_, portfolio_),
       bots_(trading_, marketData_, wsManager_) {}
 
 bool Application::recoverState(std::string& error) {
@@ -96,6 +99,11 @@ bool Application::run() {
         std::cerr << "Recovering state from the database failed: " << error << "\n";
         return false;
     }
+    portfolio_.ensureAccount(error);
+    if (!error.empty()) {
+        std::cerr << "Portfolio account init failed: " << error << "\n";
+        return false;
+    }
     std::cout << "Database ready.\n";
 
     auto status = marketData_.status();
@@ -126,12 +134,14 @@ bool Application::run() {
             trading_.onPrice(quote.symbol, quote.price);
         }
     });
+    fxService_.start();
     marketData_.start();
 
     registerRoutes();
     std::cout << "Server listening on " << config_.host() << ":" << config_.port() << "\n";
     app_.bindaddr(config_.host()).port(config_.port()).multithreaded().run();
     bots_.stop();
+    fxService_.stop();
     marketData_.stop();
     return true;
 }
@@ -141,6 +151,7 @@ void Application::registerRoutes() {
     routes::OrderRoutes::registerRoutes(app_, engine_, db_, orderRepo_, tradeRepo_, marketData_, trading_, bots_);
     routes::MarketRoutes::registerRoutes(app_, marketData_, tradeRepo_);
     routes::ReplayRoutes::registerRoutes(app_, marketData_);
+    routes::PortfolioRoutes::registerRoutes(app_, portfolio_, fxService_, marketData_);
     websocket::WebSocketRoutes::registerRoutes(app_, wsManager_, [this]() {
         return serialization::replayStatusToJson(marketData_.replayStatus());
     });

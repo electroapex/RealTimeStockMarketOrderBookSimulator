@@ -88,7 +88,52 @@ bool Schema::createTables(Database& db, std::string& error) {
         " INDEX idx_trades_symbol (symbol),"
         " INDEX idx_trades_executed (executed_at)"
         ") ENGINE=InnoDB";
-    return db.execute(orders, error) && db.execute(trades, error);
+    const std::string demoAccount =
+        "CREATE TABLE IF NOT EXISTS demo_account ("
+        " id INT NOT NULL PRIMARY KEY,"
+        " cash_balance DECIMAL(18,4) NOT NULL DEFAULT 0,"
+        " currency VARCHAR(8) NOT NULL DEFAULT 'USD',"
+        " created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,"
+        " updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)"
+        ") ENGINE=InnoDB";
+    const std::string holdings =
+        "CREATE TABLE IF NOT EXISTS holdings ("
+        " account_id INT NOT NULL,"
+        " symbol VARCHAR(16) NOT NULL,"
+        " quantity DECIMAL(18,8) NOT NULL DEFAULT 0,"
+        " avg_price DECIMAL(18,4) NOT NULL DEFAULT 0,"
+        " currency VARCHAR(8) NOT NULL DEFAULT 'USD',"
+        " updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),"
+        " PRIMARY KEY (account_id, symbol),"
+        " FOREIGN KEY (account_id) REFERENCES demo_account(id)"
+        ") ENGINE=InnoDB";
+    const std::string portfolioTransactions =
+        "CREATE TABLE IF NOT EXISTS portfolio_transactions ("
+        " id VARCHAR(32) NOT NULL PRIMARY KEY,"
+        " account_id INT NOT NULL,"
+        " symbol VARCHAR(16) NOT NULL,"
+        " side VARCHAR(8) NOT NULL,"
+        " quantity DECIMAL(18,8) NOT NULL,"
+        " price DECIMAL(18,4) NOT NULL,"
+        " realized_pnl DECIMAL(22,4) NOT NULL DEFAULT 0,"
+        " currency VARCHAR(8) NOT NULL,"
+        " executed_at DATETIME(3) NOT NULL,"
+        " trade_id VARCHAR(32) NOT NULL UNIQUE,"
+        " FOREIGN KEY (account_id) REFERENCES demo_account(id),"
+        " FOREIGN KEY (trade_id) REFERENCES trades(id)"
+        ") ENGINE=InnoDB";
+    const std::string fxRates =
+        "CREATE TABLE IF NOT EXISTS fx_rates ("
+        " base VARCHAR(8) NOT NULL,"
+        " quote VARCHAR(8) NOT NULL,"
+        " rate DECIMAL(18,8) NOT NULL,"
+        " retrieved_at DATETIME(3) NOT NULL,"
+        " stale TINYINT(1) NOT NULL DEFAULT 0,"
+        " PRIMARY KEY (base, quote)"
+        ") ENGINE=InnoDB";
+    return db.execute(orders, error) && db.execute(trades, error) &&
+           db.execute(demoAccount, error) && db.execute(holdings, error) &&
+           db.execute(portfolioTransactions, error) && db.execute(fxRates, error);
 }
 
 bool Schema::migrate(Database& db, std::string& error) {

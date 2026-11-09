@@ -146,12 +146,19 @@ export function PriceSeriesChart({ symbol, _currentPrice, height = 260, series }
             return;
         }
 
-        const chartData = dataSource.map((p) => ({
-            time: Math.floor(p.time / 1000), // Lightweight Charts uses epoch seconds
-            value: p.price,
-        }));
+        const chartData = dataSource.map((p) => {
+            const timeMs = p.quoteTime ? (Date.parse(p.quoteTime) || p.time) : p.time;
+            return {
+                time: Math.floor(timeMs / 1000), // Lightweight Charts uses epoch seconds
+                value: p.price,
+            };
+        }).filter((c) => Number.isFinite(c.time));
+        // Lightweight Charts requires strictly ascending, unique times.
+        const byTime = new Map();
+        for (const c of chartData) byTime.set(c.time, c);
+        const sorted = [...byTime.values()].sort((a, b) => a.time - b.time);
 
-        lineSeries.setData(chartData);
+        lineSeries.setData(sorted);
     }, [series, ticks]);
 
     // Fetch history from backend when no series prop is provided.

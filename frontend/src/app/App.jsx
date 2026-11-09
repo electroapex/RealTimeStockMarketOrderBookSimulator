@@ -26,6 +26,7 @@ import Settings from '../features/settings/Settings';
 import InstrumentDetails from '../features/instrument-details/InstrumentDetails';
 import Simulation from '../features/simulation/Simulation';
 import MarketActivity from '../features/market-activity/MarketActivity';
+import PricesPortfolio from '../features/prices-portfolio/PricesPortfolio';
 export default function App() {
     return (<Provider store={store}>
       <BrowserRouter>
@@ -49,6 +50,7 @@ export default function App() {
             <Route path="portfolio/positions" element={<Positions />}/>
             <Route path="notifications" element={<Notifications />}/>
             <Route path="settings" element={<Settings />}/>
+            <Route path="prices-portfolio" element={<PricesPortfolio />}/>
 
             <Route path="*" element={<Dashboard />}/>
           </Route>

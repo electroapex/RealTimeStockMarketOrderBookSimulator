@@ -125,6 +125,23 @@ export async function getPortfolio() {
     return request('/portfolio');
 }
 
+export async function getPortfolioAccount(displayCurrency) {
+    const qs = displayCurrency ? `?display=${encodeURIComponent(displayCurrency)}` : '';
+    return request(`/portfolio/account${qs}`);
+}
+
+export async function addDemoFunds(amount) {
+    return request('/portfolio/funds', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount }),
+    });
+}
+
+export async function getFxRates(base = 'USD') {
+    return request(`/fx/rates?base=${encodeURIComponent(base)}`);
+}
+
 /** OHLCV candles built from executed trades. */
 export async function getCandles(symbol, intervalSeconds = 60) {
     return request(`/trades/candles?symbol=${encodeURIComponent(symbol)}&interval=${intervalSeconds}`);
@@ -174,4 +191,7 @@ export const api = {
     setReplaySpeed,
     seekReplay,
     getPortfolio,
+    getPortfolioAccount,
+    addDemoFunds,
+    getFxRates,
 };

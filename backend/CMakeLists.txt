@@ -83,13 +83,16 @@ add_executable(stock_simulator
     src/market/ReplayEngine.cpp
     src/market/MarketData.cpp
     src/trading/TradingService.cpp
+    src/trading/PortfolioService.cpp
+    src/trading/FxRateService.cpp
+    src/routes/portfolio/PortfolioRoutes.cpp
     src/simulation/LiquidityBots.cpp
 )
 
 # Default instrument list; INSTRUMENTS_FILE in the environment overrides it.
 target_compile_definitions(stock_simulator
     PRIVATE
-        STOCKSIM_INSTRUMENTS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/instruments.csv"
+        STOCKSIM_INSTRUMENTS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/instruments.json"
         STOCKSIM_HISTORICAL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/historical"
 )
 

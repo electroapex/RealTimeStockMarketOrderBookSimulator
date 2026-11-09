@@ -111,20 +111,43 @@ bool loadInstruments(const std::string& path, std::vector<Instrument>& result, s
         error = "cannot open instruments file: " + path;
         return false;
     }
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    auto json = crow::json::load(buffer.str());
+    if (!json) {
+        error = "invalid JSON in instruments file: " + path;
+        return false;
+    }
+    if (!json.has("instruments") || json["instruments"].t() != crow::json::type::List) {
+        error = "instruments file has no instruments array: " + path;
+        return false;
+    }
     result.clear();
-    std::string line;
-    while (std::getline(file, line)) {
-        if (line.empty() || line[0] == '#' || line.rfind("symbol,", 0) == 0) continue;
-        auto parts = splitCsv(line);
-        if (parts.size() != 4) {
-            error = "bad instrument line: " + line;
+    for (const auto& item : json["instruments"]) {
+        if (item.t() != crow::json::type::Object) {
+            error = "invalid instrument entry in: " + path;
+            return false;
+        }
+        if (!item.has("symbol") || !item.has("name") || !item.has("sector") || !item.has("referencePrice")) {
+            error = "missing instrument field in: " + path;
             return false;
         }
         Instrument instrument;
-        instrument.symbol = parts[0];
-        instrument.name = parts[1];
-        instrument.sector = parts[2];
-        instrument.referencePrice = std::atof(parts[3].c_str());
+        instrument.symbol = item["symbol"].s();
+        instrument.name = item["name"].s();
+        instrument.sector = item["sector"].s();
+        if (item["referencePrice"].t() != crow::json::type::Number) {
+            error = "invalid referencePrice in: " + path;
+            return false;
+        }
+        instrument.referencePrice = item["referencePrice"].d();
+        if (item.has("currency") && item["currency"].t() == crow::json::type::String) {
+            instrument.currency = item["currency"].s();
+        }
+        if (instrument.symbol.empty()) {
+            error = "empty symbol in instruments file: " + path;
+            return false;
+        }
         result.push_back(instrument);
     }
     if (result.empty()) {

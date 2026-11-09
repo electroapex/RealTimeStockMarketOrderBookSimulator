@@ -41,7 +41,7 @@ int main() {
 
     std::vector<market::Instrument> instruments;
     std::string error;
-    if (!market::loadInstruments("backend/config/instruments.csv", instruments, error)) {
+    if (!market::loadInstruments("backend/config/instruments.json", instruments, error)) {
         std::cerr << error << "\n";
         return 1;
     }

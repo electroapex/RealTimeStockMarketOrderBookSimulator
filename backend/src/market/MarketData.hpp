@@ -27,6 +27,7 @@ struct Instrument {
     std::string symbol;
     std::string name;
     std::string sector;
+    std::string currency = "USD";  ///< Instrument currency (USD, USDT, EUR, ...).
     double referencePrice = 0.0;  ///< Centre of the simulated curve; simulation mode only.
 };
 

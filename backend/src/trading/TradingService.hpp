@@ -13,6 +13,7 @@
 #include "database/repositories/trade/TradeRepository.hpp"
 #include "market/MarketData.hpp"
 #include "matching/MatchingEngine.hpp"
+#include "trading/PortfolioService.hpp"
 #include "websocket/WebSocketManager.hpp"
 
 #include <map>
@@ -26,9 +27,10 @@ class TradingService {
 public:
     TradingService(matching::MatchingEngine& engine, database::Database& db,
                    database::OrderRepository& orders, database::TradeRepository& trades,
-                   websocket::WebSocketManager& ws, market::MarketDataService& marketData)
+                   websocket::WebSocketManager& ws, market::MarketDataService& marketData,
+                   PortfolioService& portfolio)
         : engine_(engine), db_(db), orders_(orders), trades_(trades), ws_(ws),
-          marketData_(marketData) {}
+          marketData_(marketData), portfolio_(portfolio) {}
 
     /** Place an order; `currentPrice` (>0) lets an already-reached stop trigger at once. */
     matching::Outcome place(const orderbook::Order& order, double currentPrice,
@@ -67,6 +69,7 @@ private:
     database::TradeRepository& trades_;
     websocket::WebSocketManager& ws_;
     market::MarketDataService& marketData_;
+    PortfolioService& portfolio_;
 
     std::mutex liquidityMutex_;
     std::map<std::string, LiquidityState> liquidity_;

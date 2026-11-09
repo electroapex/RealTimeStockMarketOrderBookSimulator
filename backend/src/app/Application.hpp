@@ -14,6 +14,8 @@
 #include "market/MarketData.hpp"
 #include "matching/MatchingEngine.hpp"
 #include "simulation/LiquidityBots.hpp"
+#include "trading/FxRateService.hpp"
+#include "trading/PortfolioService.hpp"
 #include "trading/TradingService.hpp"
 #include "websocket/WebSocketManager.hpp"
 
@@ -50,6 +52,8 @@ private:
     matching::MatchingEngine engine_;
     websocket::WebSocketManager wsManager_;  // declared before marketData_: outlives its thread
     market::MarketDataService marketData_;
+    trading::FxRateService fxService_;
+    trading::PortfolioService portfolio_;
     trading::TradingService trading_;
     simulation::LiquidityBots bots_;
     crow::SimpleApp app_;
