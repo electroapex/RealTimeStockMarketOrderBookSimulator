@@ -38,7 +38,7 @@ The application is a working, integrated simulator: orders are matched by a C++ 
 
 | Layer            | Technology                                                  |
 | ---------------- | ----------------------------------------------------------- |
-| **Frontend**     | React 19, JavaScript, Redux Toolkit, Vite, Tailwind CSS v4  |
+| **Frontend**     | React 19, JavaScript, Redux Toolkit, Vite, Tailwind CSS v4, lightweight-charts |
 | **Backend**      | C++17, Crow 1.2.0, ASIO, CMake                              |
 | **Database**     | MySQL / MariaDB (libmysqlclient / libmariadb)               |
 | **Communication**| REST (JSON) and WebSocket                                   |
@@ -219,6 +219,7 @@ WebSocket `/ws`: `{ type, eventId, timestamp, data }`; types `hello`, `market.pr
 
 - **Order types**: market, limit, stop, stop-limit; **time in force** GTC / IOC / FOK.
 - **Candlestick chart** (15 s, 1 m, 5 m, 1 h) from stored trades, and a **cumulative depth chart** on the Order Book page.
+- **Price charts** powered by TradingView Lightweight Charts, fed by backend quote history (REST + WebSocket ticks).
 - **Price alerts** on the Watchlist page (evaluated on every live price, saved in the browser, raise a notification).
 - **Always-on market maker**: three bid and ask levels around each quote, labelled `source=bot`, so market orders execute and candles/trades appear without starting anything.
 - **Liquidity bots** (Simulation page): opt-in extra random order flow on top of the market maker, orders labelled `bot`.

@@ -199,6 +199,8 @@ Outcome MatchingEngine::activateStop(const std::string& symbol, double price, co
     journal.orderNumber = orderNumber_;
     journal.tradeNumber = tradeNumber_;
 
+    // Check both buy and sell stop heaps. A buy stop activates when market price
+    // reaches or exceeds its trigger; a sell stop when price falls to or below.
     for (int pass = 0; pass < 2; ++pass) {
         const bool buySide = pass == 0;
         auto& heap = buySide ? state.buyStops : state.sellStops;
@@ -211,7 +213,7 @@ Outcome MatchingEngine::activateStop(const std::string& symbol, double price, co
                 continue;
             }
             bool reached = buySide ? price >= current->triggerPrice : price <= current->triggerPrice;
-            if (!reached) break;  // the best-ranked stop is not reached, so no other one is
+            if (!reached) break;  // best-ranked stop not reached; no deeper one can be
 
             heap.remove();
             journal.poppedStops.push_back(*current);
@@ -225,6 +227,13 @@ Outcome MatchingEngine::activateStop(const std::string& symbol, double price, co
     return Outcome::NotFound;
 }
 
+/** Match an incoming order against resting orders per price-time priority.
+     *
+     * Equal-price orders are matched by arrival sequence (FIFO). Limit orders
+     * only trade at prices within their limit; market orders take the best
+     * available price. The journal records every change so a failed persist
+     * can roll back both engine state and database.
+     */
 void MatchingEngine::match(orderbook::Order& incoming, SymbolState& state, Journal& journal,
                            MatchResult& result) {
     const bool isBuy = incoming.side == "buy";

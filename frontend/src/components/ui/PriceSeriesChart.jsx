@@ -1,151 +1,173 @@
 /**
- * PriceSeriesChart — clean, professional price visualization.
+ * PriceSeriesChart — TradingView Lightweight Charts integration.
  *
- * A restrained area/line chart with light grid lines, readable axis
- * labels, theme-aware colors and a hover crosshair with a price tag.
+ * Renders a professional line chart using TradingView's open-source
+ * Lightweight Charts library. Data comes from the backend quote history
+ * (REST + WebSocket ticks) or from an optional `series` prop (e.g.
+ * executed trade prices in Analytics).
+ *
+ * Chart colours are derived from the project's CSS custom properties
+ * (--bg, --ink, --line, --mute, --ok) so they follow the light/dark
+ * theme automatically. A MutationObserver watches for data-theme changes
+ * on <html> and re-applies colours without recreating the chart.
+ *
+ * @param {string} symbol   Instrument symbol (fetches history when no series prop).
+ * @param {number} [_currentPrice] Current price (fallback when no history yet — currently unused).
+ * @param {number} [height=260]   Chart height in pixels.
+ * @param {Array}   [series]      Pre-computed series [{ time, price }]; overrides fetch.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useAppDispatch, useAppSelector } from '../../app/store/hooks';
 import { selectPriceHistory, fetchPriceHistory } from '../../features/markets/marketSlice';
-const LEFT_PAD = 50;
-const RIGHT_PAD = 10;
-const TOP_PAD = 12;
-const BOTTOM_PAD = 24;
-const MAX_RENDER_POINTS = 720;
-function formatPrice(v) {
-    return `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+import { createChart, LineSeries } from 'lightweight-charts';
+
+/** Read a CSS custom property from :root. */
+function getCssVar(name) {
+    return getComputedStyle(document.documentElement)
+        .getPropertyValue(name)
+        .trim() || undefined;
 }
-/** Keep a 48-hour series readable without rendering every minute. */
-function downsample(points, maxPoints) {
-    if (points.length <= maxPoints) return points;
-    const step = (points.length - 1) / (maxPoints - 1);
-    const result = [];
-    for (let i = 0; i < maxPoints; i++) result.push(points[Math.round(i * step)]);
-    return result;
+
+/** Build Lightweight Charts options from the current theme variables. */
+function chartOptions({ height, width }) {
+    return {
+        height,
+        width,
+        layout: {
+            background: getCssVar('--bg') || '#ffffff',
+            textColor: getCssVar('--ink') || '#1e293b',
+            fontSize: 12,
+            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        },
+        grid: {
+            vertLines: { color: getCssVar('--line') || '#e2e8f0' },
+            horzLines: { color: getCssVar('--line') || '#e2e8f0' },
+        },
+        crosshair: {
+            mode: 1,
+            vertLine: {
+                color: getCssVar('--mute') || '#64748b',
+                style: 2,
+                width: 1,
+                labelVisible: true,
+                labelBackgroundColor: getCssVar('--mute') || '#64748b',
+            },
+            horzLine: {
+                color: getCssVar('--mute') || '#64748b',
+                style: 2,
+                width: 1,
+                labelVisible: true,
+                labelBackgroundColor: getCssVar('--mute') || '#64748b',
+            },
+        },
+        rightPriceScale: {
+            visible: true,
+            borderColor: getCssVar('--line') || '#e2e8f0',
+            scaleMargins: { top: 0.15, bottom: 0.15 },
+        },
+        leftPriceScale: {
+            visible: true,
+            borderColor: getCssVar('--line') || '#e2e8f0',
+            scaleMargins: { top: 0.15, bottom: 0.15 },
+        },
+        timeScale: {
+            visible: true,
+            borderColor: getCssVar('--line') || '#e2e8f0',
+            timeVisible: true,
+            secondsVisible: false,
+            rightOffset: 4,
+            barSpacing: 6,
+            minBarSpacing: 2,
+        },
+        watermark: {
+            visible: false,
+        },
+    };
 }
-function formatAxisTime(ms) {
-    return new Date(ms).toLocaleString([], {
-        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-    });
-}
-/**
- * Draws real data only. By default the series is the backend quote history
- * for `symbol` (loaded from REST and extended by WebSocket ticks); pass
- * `series` ([{ time: epochMs, price }]) to chart something else, such as
- * executed trade prices. With fewer than two points it shows a waiting
- * message instead of inventing history.
- */
-export function PriceSeriesChart({ symbol, currentPrice, height = 260, series }) {
+
+export function PriceSeriesChart({ symbol, _currentPrice, height = 260, series }) {
     const dispatch = useAppDispatch();
     const containerRef = useRef(null);
-    const [width, setWidth] = useState(0);
-    const [hoverIndex, setHoverIndex] = useState(null);
-    const usingQuoteHistory = series === undefined;
-    useEffect(() => {
-        if (symbol && usingQuoteHistory) dispatch(fetchPriceHistory(symbol));
-    }, [dispatch, symbol, usingQuoteHistory]);
-    useEffect(() => {
-        const el = containerRef.current;
-        if (!el)
-            return;
-        const observer = new ResizeObserver((entries) => {
-            const w = entries[0]?.contentRect.width ?? 0;
-            setWidth(Math.floor(w));
-        });
-        observer.observe(el);
-        setWidth(el.clientWidth);
-        return () => observer.disconnect();
-    }, []);
+    const chartRef = useRef(null);
+    const lineSeriesRef = useRef(null);
     const ticks = useAppSelector(selectPriceHistory(symbol));
-    const points = useMemo(() => {
-        const baseSeries = series ?? ticks;
-        // A single observation is real data: render it as a flat line at the
-        // current price instead of leaving the chart empty while waiting.
-        const source = baseSeries.length === 1 ? [baseSeries[0], baseSeries[0]] : baseSeries;
-        return downsample(source, MAX_RENDER_POINTS).map((p) => ({
-            time: formatAxisTime(p.time),
-            open: p.price,
-            high: p.price,
-            low: p.price,
-            close: p.price,
-        }));
-    }, [series, ticks]);
-    const { minPrice, maxPrice } = useMemo(() => {
-        const lows = points.map((p) => p.low);
-        const highs = points.map((p) => p.high);
-        const min = Math.min(...lows);
-        const max = Math.max(...highs);
-        const pad = (max - min) * 0.12 || 1;
-        return { minPrice: min - pad, maxPrice: max + pad };
-    }, [points]);
-    const plotWidth = Math.max(0, width - LEFT_PAD - RIGHT_PAD);
-    const plotHeight = height - TOP_PAD - BOTTOM_PAD;
-    const lastClose = points[points.length - 1]?.close ?? currentPrice;
-    const firstClose = points[0]?.close ?? lastClose;
-    const rising = lastClose >= firstClose;
-    const lineColor = rising ? 'var(--ok)' : 'var(--bad)';
-    const xFor = (i) => LEFT_PAD + (points.length <= 1 ? 0 : (i / (points.length - 1)) * plotWidth);
-    const yFor = (v) => TOP_PAD + plotHeight - ((v - minPrice) / (maxPrice - minPrice)) * plotHeight;
-    const gridTicks = 4;
-    const gridValues = Array.from({ length: gridTicks }, (_, i) => minPrice + ((maxPrice - minPrice) * i) / (gridTicks - 1));
-    const activeIndex = hoverIndex ?? points.length - 1;
-    const activePoint = points[activeIndex];
-    const pointPath = points.map((p, i) => `${xFor(i).toFixed(2)},${yFor(p.close).toFixed(2)}`).join(' ');
-    const areaPath = `M ${pointPath} L ${xFor(points.length - 1).toFixed(2)},${(TOP_PAD + plotHeight).toFixed(2)} L ${LEFT_PAD},${(TOP_PAD + plotHeight).toFixed(2)} Z`;
-    function handleMouseMove(e) {
-        if (points.length === 0)
+
+    // Create / recreate chart when symbol or height changes.
+    useEffect(() => {
+        if (!symbol || !containerRef.current) return;
+
+        // Lightweight Charts needs a definite container width at creation time.
+        const w = containerRef.current.clientWidth || 300;
+        const chart = createChart(containerRef.current, chartOptions({ height, width: w }));
+        chartRef.current = chart;
+
+        const lineSeries = chart.addSeries(LineSeries, {
+            color: getCssVar('--ok') || '#0ea5e9',
+            lineWidth: 2,
+            priceFormat: { type: 'price', precision: 2 },
+            lastValueVisible: true,
+            priceLineVisible: true,
+        });
+        lineSeriesRef.current = lineSeries;
+
+        // Resize handling
+        const resizeObserver = new ResizeObserver((entries) => {
+            const w = entries[0]?.contentRect.width ?? 0;
+            if (w > 0) chart.applyOptions({ width: w });
+        });
+        resizeObserver.observe(containerRef.current);
+
+        // Theme change watcher: re-apply colours when data-theme flips.
+        const themeObserver = new MutationObserver(() => {
+            chart.applyOptions(chartOptions({ height, width: containerRef.current.clientWidth || 300 }));
+            lineSeries.applyOptions({
+                color: getCssVar('--ok') || '#0ea5e9',
+            });
+        });
+        themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+        return () => {
+            resizeObserver.disconnect();
+            themeObserver.disconnect();
+            chart.remove();
+            chartRef.current = null;
+            lineSeriesRef.current = null;
+        };
+    }, [symbol, height, series]);
+
+    // Update chart when data changes (new WebSocket ticks or series prop).
+    useEffect(() => {
+        const lineSeries = lineSeriesRef.current;
+        if (!lineSeries) return;
+
+        const dataSource = series ?? ticks;
+        if (!dataSource || dataSource.length === 0) {
+            lineSeries.setData([]);
             return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const offsetX = e.clientX - rect.left;
-        const ratio = (offsetX - LEFT_PAD) / plotWidth;
-        const index = Math.max(0, Math.min(points.length - 1, Math.round(ratio * (points.length - 1))));
-        setHoverIndex(index);
-    }
-    const hasData = points.length >= 2;
-    return (<div ref={containerRef} className="relative w-full select-none" style={{ height }} onMouseLeave={() => setHoverIndex(null)}>
-      {!hasData && (<p className="flex h-full items-center justify-center text-[13px] text-[var(--mute)]">
-          Waiting for price data…
-        </p>)}
-      {hasData && width > 0 && (<svg width={width} height={height} className="block" onMouseMove={handleMouseMove}>
-          <defs>
-            <linearGradient id={`area-${symbol}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={lineColor} stopOpacity="0.25"/>
-              <stop offset="100%" stopColor={lineColor} stopOpacity="0"/>
-            </linearGradient>
-          </defs>
+        }
 
-          {gridValues.map((v, gi) => {
-                const y = yFor(v);
-                return (<g key={gi}>
-                <line x1={LEFT_PAD} y1={y} x2={LEFT_PAD + plotWidth} y2={y} stroke="var(--chart-grid)" strokeWidth={1}/>
-                <text x={LEFT_PAD - 8} y={y + 3.5} textAnchor="end" className="font-mono tabular-nums" style={{ fill: 'var(--chart-label)', fontSize: 10 }}>
-                  {formatPrice(v)}
-                </text>
-              </g>);
-            })}
+        const chartData = dataSource.map((p) => ({
+            time: Math.floor(p.time / 1000), // Lightweight Charts uses epoch seconds
+            value: p.price,
+        }));
 
-          {[...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])].map((i) => (<g key={i}>
-              <line x1={xFor(i)} y1={TOP_PAD} x2={xFor(i)} y2={TOP_PAD + plotHeight} stroke="var(--chart-grid)" strokeWidth={1}/>
-              <text x={xFor(i)} y={height - 7} textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'} style={{ fill: 'var(--chart-label)', fontSize: 10 }}>
-                {points[i].time}
-              </text>
-            </g>))}
+        lineSeries.setData(chartData);
+    }, [series, ticks]);
 
-          <path d={areaPath} fill={`url(#area-${symbol})`}/>
-          <polyline points={pointPath} fill="none" stroke={lineColor} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"/>
+    // Fetch history from backend when no series prop is provided.
+    useEffect(() => {
+        if (symbol && series === undefined) {
+            dispatch(fetchPriceHistory(symbol));
+        }
+    }, [symbol, dispatch, series]);
 
-          {activePoint && (<g>
-              <line x1={xFor(activeIndex)} y1={TOP_PAD} x2={xFor(activeIndex)} y2={TOP_PAD + plotHeight} stroke="var(--chart-grid)" strokeWidth={1} strokeDasharray="3 3"/>
-              <circle cx={xFor(activeIndex)} cy={yFor(activePoint.close)} r={4} fill="var(--card)" stroke={lineColor} strokeWidth={2}/>
-              <line x1={LEFT_PAD} y1={yFor(activePoint.close)} x2={LEFT_PAD + plotWidth} y2={yFor(activePoint.close)} stroke="var(--chart-grid)" strokeWidth={1} strokeDasharray="3 3"/>
-            </g>)}
-        </svg>)}
+    if (!symbol) return null;
 
-      {hasData && activePoint && width > 0 && (<div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--card)] px-4 py-2 shadow-[var(--shadow)]">
-          <span className="text-[12px] font-semibold text-[var(--ink-faint)] tracking-wider uppercase">{activePoint.time}</span>
-          <span className="font-mono text-[14px] font-bold tabular-nums" style={{ color: lineColor }}>
-            {formatPrice(activePoint.close)}
-          </span>
-        </div>)}
-    </div>);
+    return (
+        <div
+            ref={containerRef}
+            className="w-full select-none"
+            style={{ width: '100%', height, minHeight: height }}
+        />
+    );
 }

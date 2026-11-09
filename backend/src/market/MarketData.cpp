@@ -197,12 +197,15 @@ std::vector<QuotePoint> MarketDataService::history(const std::string& symbol, st
     auto it = history_.find(symbol);
     if (it == history_.end() || limit == 0) return result;
     const auto& points = it->second;
+    // Clip to the 48-hour rolling window (or configured window).
     const long long cutoff = util::nowMs() - config_.historyHours * 60LL * 60 * 1000;
+    // Points are oldest-first; find the first point at or after the cutoff.
     auto first = std::lower_bound(points.begin(), points.end(), cutoff,
                                   [](const QuotePoint& point, long long time) {
                                       return point.timeMs < time;
                                   });
     const std::size_t available = static_cast<std::size_t>(points.end() - first);
+    // Return at most `limit` points from the available window.
     const std::size_t start = available > limit ? available - limit : 0;
     result.assign(first + static_cast<std::ptrdiff_t>(start), points.end());
     return result;
@@ -253,15 +256,16 @@ void MarketDataService::persistHistory() {
     std::map<std::string, std::deque<QuotePoint>> snapshot;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!historyDirty_) return;
+        if (!historyDirty_) return;  // nothing new to persist
         snapshot = history_;
         historyDirty_ = false;
     }
 
     crow::json::wvalue root;
     root["version"] = 1;
-    root["mode"] = live_ ? "live" : "simulated";
+    root["mode"] = live_ ? "live" : "simulated";  // tag so mixed modes are never loaded
     root["savedAtMs"] = util::nowMs();
+
     for (const auto& entry : snapshot) {
         crow::json::wvalue::list list;
         for (const auto& point : entry.second) {
@@ -278,12 +282,12 @@ void MarketDataService::persistHistory() {
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), error);
     const std::string temp = config_.historyFile + ".tmp";
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-    if (!out) return;
+    if (!out) return;  // could not open temp file
     out << root.dump();
     out.close();
-    if (!out) return;
+    if (!out) return;  // write failed
     std::filesystem::rename(temp, path, error);
-    if (error) {
+    if (error) {  // rename failed – clean up and retry next cycle
         std::filesystem::remove(path, error);
         std::filesystem::rename(temp, path, error);
     }
@@ -296,14 +300,24 @@ void MarketDataService::appendHistoryLocked(const std::string& symbol, double pr
     auto& points = history_[symbol];
     if (!points.empty()) {
         const long long lastBucket = points.back().timeMs - points.back().timeMs % kMinuteMs;
-        if (bucket < lastBucket) return;  // stale provider time, keep the newer point
+        if (bucket < lastBucket) {
+            // Provider time is stale (e.g. market closed). Keep history growing
+            // by using the next minute after the last stored point instead of
+            // dropping the observation entirely.
+            points.push_back({lastBucket + kMinuteMs, price});
+            historyDirty_ = true;
+            const long long cutoff = util::nowMs() - config_.historyHours * 60LL * 60 * 1000;
+            while (!points.empty() && points.front().timeMs < cutoff) points.pop_front();
+            while (points.size() > historyCapacity()) points.pop_front();
+            return;
+        }
         if (bucket == lastBucket) {
             if (points.back().price != price) {
                 points.back().price = price;
                 points.back().timeMs = std::max(points.back().timeMs, timeMs);
                 historyDirty_ = true;
             }
-            return;
+            return;  // same minute, already updated
         }
     }
     points.push_back({bucket, price});
@@ -447,7 +461,10 @@ void MarketDataService::run() {
             std::lock_guard<std::mutex> lock(mutex_);
             for (const auto& q : changed) {
                 quotes_[q.symbol] = q;
-                appendHistoryLocked(q.symbol, q.price, q.quoteTimeMs);
+                // History always uses the current observation time, not the
+                // provider's (possibly stale) quote timestamp. A stale provider
+                // time must not stop history from growing.
+                appendHistoryLocked(q.symbol, q.price, now);
                 if (q.quoteTimeMs > newestQuoteTimeMs_) newestQuoteTimeMs_ = q.quoteTimeMs;
             }
             if (!changed.empty()) {
@@ -460,7 +477,8 @@ void MarketDataService::run() {
             for (const auto& q : changed) callback_(q, current);
         }
 
-        // The first live pass runs back-to-back so the table fills quickly.
+        // The first live pass runs back-to-back so the quote table fills quickly;
+        // after that we respect pollIntervalMs.
         if (live_ && firstPass) continue;
         if (now - lastPersistMs_ >= config_.historyPersistMs) {
             lastPersistMs_ = now;

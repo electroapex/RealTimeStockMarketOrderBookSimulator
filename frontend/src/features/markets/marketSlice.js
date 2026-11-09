@@ -37,31 +37,31 @@ export const fetchPriceHistory = createAsyncThunk('market/fetchPriceHistory', as
 /** Merge backend points into the locally observed series, oldest first. */
 function mergeHistory(state, symbol, points) {
     if (!Array.isArray(points) || points.length === 0) return;
+    const receivedAt = Date.now();
     const byTime = new Map();
     for (const point of state.history[symbol] || []) byTime.set(point.time, point);
     for (const point of points) {
         const time = Number(point.timeMs ?? point.time);
         const price = Number(point.price);
         if (!Number.isFinite(time) || !Number.isFinite(price)) continue;
-        byTime.set(time, { time, quoteTime: point.time, price, receivedAt: time });
+        byTime.set(time, { time, quoteTime: point.time, price, receivedAt });
     }
     state.history[symbol] = [...byTime.values()].sort((a, b) => a.time - b.time).slice(-MAX_HISTORY);
 }
 
-/** Append a tick unless it is a duplicate of the immediately preceding one. */
-function pushHistory(state, symbol, price, quoteTime, receivedAt) {
-    if (price === null || price === undefined) return;
-    const now = receivedAt || Date.now();
-    const points = state.history[symbol] || (state.history[symbol] = []);
-    const last = points[points.length - 1];
-    // A genuine new observation (different price or provider time, or arriving
-    // more than a couple of seconds later) is always recorded; only an
-    // identical sample that lands in the same instant is dropped.
-    if (last && last.price === price && last.quoteTime === quoteTime
-            && last.receivedAt && now - last.receivedAt < 2000) return;
-    points.push({ time: now, quoteTime, price, receivedAt: now });
-    if (points.length > MAX_HISTORY) points.shift();
-}
+/** Append a tick to the history series. Always appends so every price
+     * movement (even a single cent) is visible on the chart. */
+    function pushHistory(state, symbol, price, quoteTime, receivedAt) {
+        if (price === null || price === undefined) return;
+        const now = receivedAt || Date.now();
+        const points = state.history[symbol] || (state.history[symbol] = []);
+        const last = points[points.length - 1];
+        // Drop only exact duplicates (same price AND same provider time).
+        if (last && last.price === price && last.quoteTime === quoteTime) return;
+        const newPoints = [...points, { time: now, quoteTime, price, receivedAt: now }];
+        if (newPoints.length > MAX_HISTORY) newPoints.shift();
+        state.history[symbol] = newPoints;
+    }
 
 const marketSlice = createSlice({
     name: 'market',
