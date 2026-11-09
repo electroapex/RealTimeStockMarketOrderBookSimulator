@@ -99,6 +99,58 @@ crow::json::wvalue quoteToJson(const market::Quote& q, const market::Status& sta
         j["changePercent"] = q.changePercent;
         j["quoteTime"] = util::toIso8601(q.quoteTimeMs);
     }
+    // Additive fields: the reference `price` above is historical/simulated
+    // market data, while `lastTradePrice` is the latest matched order.
+    if (q.hasLastTrade) {
+        j["hasLastTrade"] = true;
+        j["lastTradePrice"] = q.lastTradePrice;
+        j["lastTradeTime"] = util::toIso8601(q.lastTradeTimeMs);
+        j["lastTradeTimeMs"] = q.lastTradeTimeMs;
+    }
+    return j;
+}
+
+crow::json::wvalue candleToJson(const market::Candle& candle) {
+    crow::json::wvalue j;
+    j["timestampMs"] = candle.timestampMs;
+    j["time"] = util::toIso8601(candle.timestampMs);
+    j["open"] = candle.open;
+    j["high"] = candle.high;
+    j["low"] = candle.low;
+    j["close"] = candle.close;
+    j["volume"] = candle.volume;
+    return j;
+}
+
+crow::json::wvalue replayStatusToJson(const market::ReplayStatus& s) {
+    crow::json::wvalue j;
+    j["available"] = s.available;
+    j["mode"] = "historical";
+    j["state"] = s.state;
+    j["speed"] = s.speed;
+    j["startTimeMs"] = s.startTimeMs;
+    j["endTimeMs"] = s.endTimeMs;
+    j["virtualTimeMs"] = s.virtualTimeMs;
+    j["positionMs"] = s.positionMs;
+    j["totalDurationMs"] = s.totalDurationMs;
+    j["totalCandles"] = s.totalCandles;
+    if (s.startTimeMs > 0) j["startTime"] = util::toIso8601(s.startTimeMs);
+    if (s.endTimeMs > 0) j["endTime"] = util::toIso8601(s.endTimeMs);
+    if (s.virtualTimeMs > 0) j["virtualTime"] = util::toIso8601(s.virtualTimeMs);
+
+    crow::json::wvalue::list instruments;
+    for (const auto& symbol : s.instruments) instruments.emplace_back(symbol);
+    j["instruments"] = crow::json::wvalue(std::move(instruments));
+
+    crow::json::wvalue stats;
+    stats["candlesProcessed"] = s.stats.candlesProcessed;
+    stats["heapInsertions"] = s.stats.heapInsertions;
+    stats["heapRemovals"] = s.stats.heapRemovals;
+    stats["timestampSearches"] = s.stats.timestampSearches;
+    stats["lowerBoundComparisons"] = s.stats.lowerBoundComparisons;
+    stats["activeInstruments"] = s.stats.activeInstruments;
+    stats["heapSize"] = s.stats.heapSize;
+    j["stats"] = std::move(stats);
     return j;
 }
 

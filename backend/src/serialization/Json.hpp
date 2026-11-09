@@ -9,6 +9,7 @@
 #pragma once
 
 #include "market/MarketData.hpp"
+#include "market/ReplayEngine.hpp"
 #include "matching/MatchingEngine.hpp"
 #include "orderbook/Order.hpp"
 
@@ -26,5 +27,11 @@ crow::json::wvalue bookToJson(const matching::BookSnapshot& book);
 crow::json::wvalue quoteToJson(const market::Quote& quote, const market::Status& status);
 
 crow::json::wvalue statusToJson(const market::Status& status);
+
+/** One OHLCV candle. `time` is the bar opening time; `timestampMs` is the same value. */
+crow::json::wvalue candleToJson(const market::Candle& candle);
+
+/** Replay state, virtual clock and accurate DSA statistics. */
+crow::json::wvalue replayStatusToJson(const market::ReplayStatus& status);
 
 }  // namespace serialization

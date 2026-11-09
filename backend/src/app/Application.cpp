@@ -10,6 +10,7 @@
 #include "routes/health/HealthRoutes.hpp"
 #include "routes/market/MarketRoutes.hpp"
 #include "routes/orders/OrderRoutes.hpp"
+#include "routes/replay/ReplayRoutes.hpp"
 #include "serialization/Json.hpp"
 #include "util/TimeUtil.hpp"
 #include "websocket/WebSocketRoutes.hpp"
@@ -100,12 +101,27 @@ bool Application::run() {
     auto status = marketData_.status();
     std::cout << "Market data: " << status.description << "\n";
     if (!status.note.empty()) std::cout << "  note: " << status.note << "\n";
+    if (marketData_.historicalMode()) {
+        std::cout << "  datasets:";
+        for (const auto& symbol : marketData_.historicalStore().symbols()) std::cout << " " << symbol;
+        std::cout << "\n  replay: use POST /api/replay/start (state starts stopped)\n";
+    }
+
+    marketData_.setReplayEventCallback(
+        [this](const std::string& type, const market::ReplayStatus& replay) {
+            wsManager_.broadcastAt(type, replay.virtualTimeMs,
+                                   serialization::replayStatusToJson(replay));
+        });
 
     marketData_.setQuoteCallback([this](const market::Quote& quote, const market::Status& current) {
-        wsManager_.broadcast("market.price_update", serialization::quoteToJson(quote, current));
+        // Historical price events carry the virtual replay timestamp; simulated
+        // events use the normal wall-clock envelope.
+        const long long timestampMs = marketData_.historicalMode() ? quote.quoteTimeMs : 0;
+        wsManager_.broadcastAt("market.price_update", timestampMs,
+                               serialization::quoteToJson(quote, current));
         if (quote.hasData) {
-            // Keep resting liquidity around the price so market orders execute,
-            // then let the new price reach any waiting stop orders.
+            // Keep resting liquidity around the reference price so market orders
+            // execute, then let the new price reach any waiting stop orders.
             trading_.ensureLiquidity(quote.symbol, quote.price);
             trading_.onPrice(quote.symbol, quote.price);
         }
@@ -124,7 +140,10 @@ void Application::registerRoutes() {
     routes::HealthRoutes::registerRoutes(app_, db_, marketData_, wsManager_);
     routes::OrderRoutes::registerRoutes(app_, engine_, db_, orderRepo_, tradeRepo_, marketData_, trading_, bots_);
     routes::MarketRoutes::registerRoutes(app_, marketData_, tradeRepo_);
-    websocket::WebSocketRoutes::registerRoutes(app_, wsManager_);
+    routes::ReplayRoutes::registerRoutes(app_, marketData_);
+    websocket::WebSocketRoutes::registerRoutes(app_, wsManager_, [this]() {
+        return serialization::replayStatusToJson(marketData_.replayStatus());
+    });
 }
 
 }  // namespace app

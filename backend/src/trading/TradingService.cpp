@@ -41,12 +41,14 @@ void TradingService::publish(const matching::MatchResult& result) {
     for (const auto& trade : result.trades) ws_.broadcast("trade.executed", serialization::tradeToJson(trade));
     for (const auto& order : result.changed) ws_.broadcast("order.update", serialization::orderToJson(order));
     ws_.broadcast("orderbook.update", serialization::bookToJson(engine_.snapshot(result.order.symbol)));
-    // The last executed price is the market price: keep the quote table and the
-    // price chart in step with the trades the clients just received.
+    // Executed trades update lastTradePrice only; the reference price remains
+    // owned by the historical/simulated market-data source. The price event
+    // uses virtual time during replay, while trade.executed keeps wall clock.
     for (const auto& trade : result.trades) {
         market::Quote updated = marketData_.recordTrade(trade.symbol, trade.price, trade.executedAtMs);
-        if (updated.hasData) {
-            ws_.broadcast("market.price_update", serialization::quoteToJson(updated, marketData_.status()));
+        if (updated.hasData || updated.hasLastTrade) {
+            ws_.broadcastAt("market.price_update", marketData_.eventTimestampMs(),
+                            serialization::quoteToJson(updated, marketData_.status()));
         }
     }
 }

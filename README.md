@@ -32,7 +32,7 @@ The application simulates a stock exchange order book: traders submit orders, a 
 
 ## Current State
 
-The application is a working, integrated simulator: orders are matched by a C++ engine, every order and trade is stored in MySQL in one transaction, timestamps are UTC end to end, prices come from a labelled market-data service, and the React UI follows the backend through REST (initial load) and WebSocket (updates). See `Documentation/Project_Documentation.html` (also DOCX and PDF) for the full description, bug list and verification record.
+The application is a working, integrated simulator: orders are matched by a C++ engine, every order and trade is stored in MySQL in one transaction, timestamps are UTC end to end, prices come from a labelled market-data service, and the React UI follows the backend through REST (initial load) and WebSocket (updates). A standalone Python utility (`market_data_ingestion/`) prepares official one-minute historical datasets, and the C++ `HistoricalDataStore` + `ReplayEngine` now load and replay them through a virtual clock with REST controls and WebSocket events. When no valid dataset is present the backend falls back to the deterministic simulation; the two modes never mix. The previous Finnhub live provider has been removed. See `Documentation/Project_Documentation.html` (also DOCX and PDF) for the full description, bug list and verification record.
 
 ## Technology Stack
 
@@ -42,7 +42,8 @@ The application is a working, integrated simulator: orders are matched by a C++ 
 | **Backend**      | C++17, Crow 1.2.0, ASIO, CMake                              |
 | **Database**     | MySQL / MariaDB (libmysqlclient / libmariadb)               |
 | **Communication**| REST (JSON) and WebSocket                                   |
-| **DSA**          | Heap, BST, Queue, Hash table, binary search                 |
+| **Historical data** | Python 3 ingestion utility (`market_data_ingestion/`) + C++ `HistoricalDataStore` / `ReplayEngine` |
+| **DSA**          | Heap, BST, Queue, Hash table, binary search, lower/upper bound |
 
 Not used: Docker, PostgreSQL, Redis, Kafka. No user accounts or authentication.
 
@@ -52,6 +53,7 @@ Not used: Docker, PostgreSQL, Redis, Kafka. No user accounts or authentication.
 backend/
   CMakeLists.txt
   config/instruments.csv          instrument universe (symbol, name, sector, reference price)
+  data/historical/                downloaded 1-minute CSVs + manifest (gitignored)
   migrations/001_utc_timestamps.sql   reference copy of the automatic migration
   src/
     main.cpp, app/                Application bootstrap (connect, migrate, recover, serve)
@@ -59,11 +61,14 @@ backend/
     matching/                     MatchingEngine (+ undo journal)
     orderbook/                    Order.hpp, OrderBook (BST price levels)
     database/                     config, connection (transactions), schema (+migrate), repositories/{order,trade}
-    market/                       MarketData (live Finnhub or labelled simulation, 48-hour history + local persistence)
-    routes/                       health, orders (orders/trades/portfolio), market
+    market/                       HistoricalDataStore + ReplayEngine + MarketData (historical replay or labelled
+                                  simulation; 48-hour simulated history + local persistence)
+    routes/                       health, orders (orders/trades/portfolio), market, replay
     websocket/                    WebSocketManager, WebSocketRoutes
-    serialization/, util/         Json, TimeUtil (UTC), HttpClient (curl)
-    dsa/                          data-structures/{heap,bst,queue,hash-table}, algorithms/searching/binarySearch.hpp
+    serialization/, util/         Json, TimeUtil (UTC), Sha256 (manifest verification)
+    dsa/                          data-structures/{heap,bst,queue,hash-table},
+                                  algorithms/searching/{binarySearch,lowerBound}.hpp
+tests/                            local-fixture C++ suites: historical_data, replay_engine, market_history
 frontend/src/
   app/                            App.jsx (routes), store
   components/{ui,layout}/         design system, Sidebar, TopBar, status bar, WebSocketConnector
@@ -73,6 +78,12 @@ frontend/src/
   services/{api,websocket}/       REST client, WebSocket client (dedupe, re-sync, reconnect)
   dsa/{data-structures,algorithms}/   Heap, BST, Queue, HashTable, binarySearch
   utils/format.js                 null-safe currency / percent / date formatters
+market_data_ingestion/            standalone Python ingestion utility (stdlib only)
+  fetch_historical_data.py        CLI: --all, --symbol, --status
+  config.json                     assets, providers, one-year window, output directory
+  providers/                      binance.py (Vision archives), polygon.py (aggregates)
+  utils/                          validation, CSV storage, manifest, UTC helpers
+  tests/                          local-fixture unittest suite (no network)
 scripts/verify-backend.mjs        end-to-end verification (needs Node 22+)
 Documentation/                    Project_Documentation.{html,docx,pdf}, DSA_Implementation.html
 ```
@@ -192,9 +203,39 @@ Every custom structure is used in a real backend **and** frontend code path. The
 
 ## Market Data
 
-`MARKET_DATA_MODE=auto|live|simulated`. With `FINNHUB_API_KEY` the backend polls Finnhub `/quote` (one symbol per tick, via `curl`); quotes are marked stale when either the poll or the provider's own quote time is old (for example outside market hours), never silently replaced. Without a key the deterministic simulation is used and every price display says **SIMULATED**. The live path was tested only against a local mock server.
+`MARKET_DATA_MODE=auto|historical|simulated`. The legacy value `live` is accepted and normalized to `auto` with a note (Finnhub was removed). In `auto` mode the backend loads `backend/data/historical/` at start-up: if at least one valid dataset loads it runs in **historical** mode, otherwise it deterministically **simulates** prices. A symbol with no usable dataset stays without historical data; it is never silently simulated. The two modes never mix.
 
-`GET /api/market/history/:symbol?limit=` returns a rolling **48-hour** quote history at one-minute resolution (about 2,880 points per symbol), oldest first; the frontend requests up to 3,000 points and downsamples the chart to 720 rendered points. Simulated mode prefills the full window from the deterministic model, so the chart is useful immediately; live mode only contains observations actually received. Ticks inside the current minute update the last point instead of growing the series. The series is persisted to a local JSON file (default `backend/data/market_history.json`) every `MARKET_HISTORY_PERSIST_MS` and on shutdown, reloaded on start-up, and pruned by age and capacity. Files written in one mode are ignored when the backend starts in the other mode, so simulated and live history never mix. The frontend merges the REST history with WebSocket ticks.
+### Historical mode
+- `HistoricalDataStore` loads one `manifest.json` plus one `<datasetSymbol>_1m.csv` per instrument. It validates the header (`timestamp_ms,open,high,low,close,volume`), timestamps, numeric values and OHLC relationships, sorts/deduplicates duplicates (newest wins), verifies the manifest SHA-256 when present, and rejects anything invalid rather than treating it as market data.
+- `ReplayEngine` replays the immutable store through a virtual clock. A candle whose open time is `T` is published only at its closing time `T + 60_000` — never earlier (no look-ahead). The multi-instrument merge keeps one cursor per instrument in a min-heap ordered by `(closeTime, symbol)`, so the full merge is `O(N log k)` and `stats.heapSize` is at most `k` (the instrument count), never the remaining candle count.
+- `dsa::lowerBound` / `dsa::upperBound` provide half-open range lookups (the existing `binarySearch` contract is unchanged). Timeframes: `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `1d` (UTC-aligned buckets; `1d` is an UTC day, not an exchange session).
+- Replay states: `stopped`, `playing`, `paused`, `completed`. Speeds exactly `1`, `2`, `5`, `10`, `30`, `60`. No dedicated replay thread: `MarketDataService::run()` drives `ReplayEngine::advance()` on every tick. Replay does not auto-start; a client POSTs `/api/replay/start`.
+- Reference price vs last trade: `Quote.price` is the authoritative reference price (historical candle close or simulated price). `recordTrade()` only updates `hasLastTrade`/`lastTradePrice`/`lastTradeTimeMs` — never the reference price, high/low/change or reference history.
+- Historical price WebSocket events carry the virtual replay timestamp; trade/order events stay wall-clock.
+
+### Simulated mode
+Deterministic per-symbol price curve (pure function of symbol and UTC time) with a rolling 48-hour one-minute reference-price history at `GET /api/market/history/:symbol`, persisted to `backend/data/market_history.json` (mode-tagged so simulated and live history never mix). `recordTrade()` records last-trade fields only.
+
+Historical candle endpoint clips to `virtualTimeMs - 60_000` so no future candle leaks. Frontend compatibility: the current UI only knows `live`/`simulated`, so historical mode shows fallback labels until Phase 4; document only, frontend untouched.
+
+## Historical Data Ingestion
+
+`market_data_ingestion/` is a standalone Python 3 utility (standard library only) that downloads official one-minute OHLCV history into `backend/data/historical/`. It is independent of the C++ backend at runtime; the replay engine that consumes these files is a later phase.
+
+- **Crypto:** Binance Data Collection (`data.binance.vision`) monthly and daily 1 m Kline archives for `BTCUSDT` and `ETHUSDT`, with the published `.CHECKSUM` verified before an archive is parsed or cached.
+- **Equities:** Polygon.io aggregates (`/v2/aggs/ticker/.../range/1/minute/...`) for `AAPL` and `GOOGL`. The other instruments from `backend/config/instruments.csv` are already listed in `config.json` and can be enabled individually.
+- **Output:** one file per asset, `backend/data/historical/<SYMBOL>_1m.csv`, header `timestamp_ms,open,high,low,close,volume`, UTC epoch milliseconds, ascending, validated and deduplicated. `manifest.json` records provider, dataset and instrument mapping, quote asset, interval, coverage, row count, SHA-256, license and the last successful update.
+- **Window:** one calendar year, enforced per asset. Incremental runs start at the latest stored timestamp minus a five-minute overlap and request only what is missing; a failed provider call never overwrites an existing valid dataset.
+- **Licensing:** provider terms are non-commercial and do not permit public redistribution. `backend/data/historical/` is gitignored; only the utility, configuration and documentation are committed.
+
+```bash
+export POLYGON_API_KEY=...                                  # shell environment only
+python3 market_data_ingestion/fetch_historical_data.py --all
+python3 market_data_ingestion/fetch_historical_data.py --symbol BTCUSDT
+python3 market_data_ingestion/fetch_historical_data.py --status
+```
+
+The utility reads `POLYGON_API_KEY` from the process environment and does not read `.env`. See `market_data_ingestion/README.md` for the full CSV schema, validation rules and test commands.
 
 ## REST API
 
@@ -212,20 +253,30 @@ Envelope: `{ success, message, data }` or `{ success: false, error }`. Errors: 4
 | GET/POST | `/api/simulation/status`, `/start`, `/stop` | opt-in liquidity bots (orders labelled `source=bot`) |
 | GET | `/api/portfolio`, `/api/portfolio/positions` | executed activity per instrument (no accounts) |
 | GET | `/api/market/status`, `/quotes`, `/instruments`, `/price/:symbol`, `/history/:symbol?limit=` | market data with source labels and rolling 48-hour quote history |
+| GET | `/api/market/history/:symbol?timeframe=&from=&to=&limit=` | historical candles aggregated to `timeframe` (1m/5m/15m/30m/1h/4h/1d), clipped to the current replay position; historical mode only |
+| GET | `/api/replay/status` | replay state, virtual clock, DSA statistics |
+| POST | `/api/replay/start` | start replay |
+| POST | `/api/replay/pause` | pause replay |
+| POST | `/api/replay/resume` | resume replay |
+| POST | `/api/replay/stop` | stop replay (resets clock/stats) |
+| POST | `/api/replay/restart` | restart replay from the first candle |
+| POST | `/api/replay/speed` | set playback speed (`{"speed": N}`, N ∈ {1,2,5,10,30,60}) |
+| POST | `/api/replay/seek` | seek to `timestampMs` (`{"timestampMs": N}`); positions at last candle whose close ≤ t |
 
-WebSocket `/ws`: `{ type, eventId, timestamp, data }`; types `hello`, `market.price_update`, `order.update`, `trade.executed`, `orderbook.update`, `simulation.status`.
+WebSocket `/ws`: `{ type, eventId, timestamp, data }`; types `hello`, `market.price_update`, `order.update`, `trade.executed`, `orderbook.update`, `simulation.status`, `replay.started`, `replay.paused`, `replay.resumed`, `replay.stopped`, `replay.completed`, `replay.speed_changed`, `replay.position_updated`. Historical price events carry the virtual replay timestamp; trade/order events stay wall-clock. A new client receives an initial `replay.status` right after `hello`.
 
 ## Features beyond basic buy/sell
 
 - **Order types**: market, limit, stop, stop-limit; **time in force** GTC / IOC / FOK.
 - **Candlestick chart** (15 s, 1 m, 5 m, 1 h) from stored trades, and a **cumulative depth chart** on the Order Book page.
 - **Price charts** powered by TradingView Lightweight Charts, fed by backend quote history (REST + WebSocket ticks).
+- **Historical candlesticks**: `GET /api/market/history/:symbol?timeframe=` aggregates the one-minute store server-side; no CSV rewriting. The replay endpoint set drives virtual-time playback and publishes `replay.*` WebSocket events.
 - **Price alerts** on the Watchlist page (evaluated on every live price, saved in the browser, raise a notification).
 - **Always-on market maker**: three bid and ask levels around each quote, labelled `source=bot`, so market orders execute and candles/trades appear without starting anything.
 - **Liquidity bots** (Simulation page): opt-in extra random order flow on top of the market maker, orders labelled `bot`.
 - **CSV export** of trades and order history.
-- **.env loading**: the backend reads `.env` itself (real environment variables win), so `FINNHUB_API_KEY` is picked up however it is started. The frontend shows a retry/error panel instead of loading forever if the backend or provider is unavailable.
-- **48-hour rolling history**: one-minute quote points per symbol, kept in memory and persisted to a local JSON file; simulated mode prefills the window, live mode keeps only received observations.
+- **.env loading**: the backend reads `.env` itself (real environment variables win). `FINNHUB_API_KEY`/`FINNHUB_BASE_URL` remain in `.env.example` but are ignored — Finnhub was removed. The frontend shows a retry/error panel instead of loading forever if the backend is unavailable.
+- **48-hour rolling history**: one-minute reference-price points per symbol in simulated mode, kept in memory and persisted to a local JSON file; historical mode derives history from the closed candles instead.
 - **Frontend DSA**: BST depth aggregation, Queue-ordered WebSocket events during re-sync, and a Hash Table alert index, alongside the existing Heap rankings and binary-search selector.
 
 ## Database
@@ -234,7 +285,7 @@ MySQL / MariaDB. The backend creates the database and the `orders` and `trades` 
 
 ## Setup and Commands
 
-Prerequisites: Node.js 18+ (22+ for `scripts/verify-backend.mjs`), CMake 3.20+, a C++17 compiler, MySQL/MariaDB client dev library (`libmariadb-dev` or `libmysqlclient-dev`), `curl` (live market data only), and a running MySQL/MariaDB server with a user that may create the database.
+Prerequisites: Node.js 18+ (22+ for `scripts/verify-backend.mjs`), CMake 3.20+, a C++17 compiler, MySQL/MariaDB client dev library (`libmariadb-dev` or `libmysqlclient-dev`), a running MySQL/MariaDB server with a user that may create the database, and Python 3.10+ (historical-data ingestion only). `curl` is no longer required (Finnhub removed).
 
 ```bash
 cp .env.example .env                      # then set DB_USER / DB_PASSWORD
@@ -249,6 +300,8 @@ npm run dev                               # frontend :5173 + backend :8081 (load
 | `npm run dev:frontend` | Vite dev server (proxies `/api` and `/ws` to :8081) |
 | `npm run build` | build backend and frontend |
 | `cd frontend && npm run lint` | lint (one known pre-existing `set-state-in-effect` warning in `Markets.jsx`) |
+| `python3 market_data_ingestion/fetch_historical_data.py --all` | download/update official 1 m history into `backend/data/historical/` |
+| `python3 market_data_ingestion/fetch_historical_data.py --status` | show local dataset coverage and manifest state |
 | `DB_CLI="mysql -N -u<user> -p<pw> stock_market" node scripts/verify-backend.mjs` | end-to-end checks against a running backend (use a development database: it places real orders) |
 
 ### Environment Variables
@@ -260,25 +313,51 @@ See `.env.example` (names and safe defaults only). The backend reads real enviro
 | `BACKEND_HOST` / `BACKEND_PORT` | `0.0.0.0` / `8081` | bind address / port (the Vite proxy targets 8081) |
 | `FRONTEND_PORT` | `5173` | Vite port |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | `127.0.0.1`, `3306`, `stock_market`, `root`, empty | database |
-| `MARKET_DATA_MODE` | `auto` | `auto`, `live`, `simulated` |
-| `FINNHUB_API_KEY`, `FINNHUB_BASE_URL` | empty, Finnhub v1 | live provider |
-| `MARKET_POLL_INTERVAL_MS` | `1200` | quote tick |
-| `MARKET_HISTORY_HOURS` | `48` | rolling history window (clamped 1–168) |
-| `MARKET_HISTORY_FILE` | `backend/data/market_history.json` | local history persistence path |
-| `MARKET_HISTORY_PERSIST_MS` | `60000` | how often a dirty history is written (min 5000) |
-| `INSTRUMENTS_FILE` | `backend/config/instruments.csv` | instrument list |
+| `MARKET_DATA_MODE` | `auto` | `auto`, `historical`, `simulated` (legacy `live` → `auto`) |
+| `MARKET_HISTORICAL_DIR` | `backend/data/historical` | dataset root read at start-up |
+| `REPLAY_INTERVAL_MS` | `200` | historical replay tick slice (clamped 50–5000) |
+| `REPLAY_DEFAULT_SPEED` | `1` | replay start speed (1/2/5/10/30/60) |
+| `MAX_CANDLE_RESPONSE` | `5000` | maximum candles in one history response (clamped 1–20000) |
+| `FINNHUB_API_KEY`, `FINNHUB_BASE_URL` | empty, Finnhub v1 | obsolete — Finnhub removed; left in `.env.example` but ignored |
+
+`POLYGON_API_KEY` is used only by `market_data_ingestion/`. It is read from the shell environment, not from `.env`, and is never written to `config.json` or the manifest.
 
 ## Frontend Pages
 
 Dashboard `/`, Markets `/markets`, Order Book `/order-book`, Trade Desk `/trading`, Open Orders `/orders/open`, Trade History `/history/trades`, Instrument `/instrument/:symbol`, Market Activity `/activity`, Analytics `/analytics`, Portfolio `/portfolio`, Positions `/portfolio/positions`, Watchlist `/watchlist`, Notifications `/notifications`, Settings `/settings`, Simulation `/simulation`. Every page has loading, empty and error states; there is no mock data.
+
+## Testing
+
+Backend unit-style suites compile and run as standalone fixtures (no network, no server, no real dataset):
+
+| Suite | Command |
+| --- | --- |
+| `historical_data` | `./tests/historical_data/run_tests.sh` |
+| `replay_engine` | `./tests/replay_engine/run_tests.sh` |
+| `market_history` | `./tests/market_history/run_tests.sh` |
+
+Each script compiles with `g++ -std=c++17` against `backend/src/` plus the fetched Crow/ASIO headers and runs the fixture tests, writing JSON + HTML results under its `results/` directory.
+
+## Testing
+
+Backend unit-style suites compile and run as standalone fixtures (no network, no server, no real dataset):
+
+| Suite | Command |
+| --- | --- |
+| `historical_data` | `./tests/historical_data/run_tests.sh` |
+| `replay_engine` | `./tests/replay_engine/run_tests.sh` |
+| `market_history` | `./tests/market_history/run_tests.sh` |
+
+Each script compiles with `g++ -std=c++17` against `backend/src/` plus the fetched Crow/ASIO headers and runs the fixture tests, writing JSON + HTML results under its `results/` directory.
 
 ## Known Limitations
 
 - No accounts, balances or holdings: Portfolio and Positions report executed activity per instrument.
 - No take-profit or trailing-stop orders (stop and stop-limit are supported; they trigger on the market-data price).
 - The always-on market maker and the optional liquidity bots are demonstration flow, always labelled BOT; price alerts are stored per browser.
-- Live provider path untested against the real Finnhub service.
-- The line chart shows the backend's rolling 48-hour quote history (prefilled from the deterministic model in simulated mode; only received observations in live mode) and renders at most 720 points after downsampling; candles come from trades stored in this simulator, not exchange history.
+- Frontend compatibility: the current UI only knows `live`/`simulated`, so historical mode shows fallback labels until Phase 4; the frontend is not modified in this phase.
+- `.env.example` still lists stale `FINNHUB_*` variables; the file is intentionally untouched and those variables are ignored by the backend.
+- Verification: `scripts/verify-backend.mjs` needs a running backend and cannot be exercised under the no-server restriction; HTTP routing and WebSocket delivery are covered by unit fixtures only, not by an end-to-end HTTP run.
 
 ## Documentation and Code Conventions
 

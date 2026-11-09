@@ -9,12 +9,24 @@
 #include "serialization/Json.hpp"
 #include "util/TimeUtil.hpp"
 
+#include <cerrno>
 #include <cstdlib>
 #include <map>
+#include <string>
 
 namespace routes {
 
 namespace {
+
+bool parseLongLong(const char* text, long long& value) {
+    if (text == nullptr || text[0] == '\0') return false;
+    errno = 0;
+    char* end = nullptr;
+    const long long parsed = std::strtoll(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0') return false;
+    value = parsed;
+    return true;
+}
 
 crow::response ok(crow::json::wvalue data) {
     crow::json::wvalue body;
@@ -84,31 +96,89 @@ void MarketRoutes::registerRoutes(crow::SimpleApp& app, market::MarketDataServic
         return ok(serialization::quoteToJson(quote, marketData.status()));
     });
 
-    // Recent quote history, oldest first, for the price chart. Simulated mode
-    // is prefilled from the deterministic model; live mode only contains
-    // observations actually received from the provider.
+    // Recent quote history, oldest first, for the price chart. Without a
+    // `timeframe`/`from`/`to` parameter this is byte-for-byte the old
+    // reference-price point series: simulated mode is prefilled from the
+    // deterministic model, historical mode is derived from closed candles.
+    //
+    // With `timeframe` (or a range), synthetic candles are returned instead:
+    //   /api/market/history/BTC?timeframe=5m&from=...&to=...&limit=500
+    // Aggregation is backend-side; the one-minute CSV files are never rewritten.
     CROW_ROUTE(app, "/api/market/history/<string>").methods("GET"_method)
     ([&marketData](const crow::request& req, const std::string& symbol) {
         if (!marketData.hasInstrument(symbol)) return error(404, "unknown symbol: " + symbol);
-        std::size_t limit = 300;
-        const char* requested = req.url_params.get("limit");
-        if (requested != nullptr) {
-            long parsed = std::atol(requested);
-            if (parsed > 0) limit = static_cast<std::size_t>(parsed);
-        }
-        if (limit > marketData.historyCapacity()) limit = marketData.historyCapacity();
 
-        crow::json::wvalue::list points;
-        for (const auto& point : marketData.history(symbol, limit)) {
-            crow::json::wvalue item;
-            item["time"] = util::toIso8601(point.timeMs);
-            item["timeMs"] = point.timeMs;
-            item["price"] = point.price;
-            points.push_back(std::move(item));
+        const char* timeframeParam = req.url_params.get("timeframe");
+        const char* fromParam = req.url_params.get("from");
+        const char* toParam = req.url_params.get("to");
+        const char* limitParam = req.url_params.get("limit");
+
+        if (timeframeParam == nullptr && fromParam == nullptr && toParam == nullptr) {
+            std::size_t limit = 300;
+            if (limitParam != nullptr) {
+                long parsed = std::atol(limitParam);
+                if (parsed > 0) limit = static_cast<std::size_t>(parsed);
+            }
+            if (limit > marketData.historyCapacity()) limit = marketData.historyCapacity();
+
+            crow::json::wvalue::list points;
+            for (const auto& point : marketData.history(symbol, limit)) {
+                crow::json::wvalue item;
+                item["time"] = util::toIso8601(point.timeMs);
+                item["timeMs"] = point.timeMs;
+                item["price"] = point.price;
+                points.push_back(std::move(item));
+            }
+            crow::json::wvalue data;
+            data["symbol"] = symbol;
+            data["points"] = crow::json::wvalue(std::move(points));
+            return ok(std::move(data));
+        }
+
+        if (!marketData.historicalMode()) {
+            return error(400, "historical candles require MARKET_DATA_MODE=historical with a valid dataset");
+        }
+        if (!marketData.historicalStore().has(symbol)) {
+            return error(404, "no historical dataset for " + symbol);
+        }
+
+        const std::string timeframe = timeframeParam != nullptr ? timeframeParam : "1m";
+        long long timeframeMs = 0;
+        if (!market::HistoricalDataStore::timeframeMs(timeframe, timeframeMs)) {
+            return error(400, "unsupported timeframe (use 1m, 5m, 15m, 30m, 1h, 4h or 1d)");
+        }
+
+        long long fromMs = 0;
+        long long toMs = 0;
+        if (fromParam != nullptr && !parseLongLong(fromParam, fromMs)) {
+            return error(400, "from must be an epoch-millisecond integer");
+        }
+        if (toParam != nullptr && !parseLongLong(toParam, toMs)) {
+            return error(400, "to must be an epoch-millisecond integer");
+        }
+        if (fromMs < 0 || toMs < 0) return error(400, "from and to must not be negative");
+        if (fromMs > 0 && toMs > 0 && fromMs > toMs) return error(400, "from must not be after to");
+
+        std::size_t limit = 500;
+        if (limitParam != nullptr) {
+            long long parsed = 0;
+            if (!parseLongLong(limitParam, parsed) || parsed <= 0) {
+                return error(400, "limit must be a positive integer");
+            }
+            limit = static_cast<std::size_t>(parsed);
+        }
+        if (limit > marketData.maxCandleResponse()) limit = marketData.maxCandleResponse();
+
+        crow::json::wvalue::list candles;
+        for (const auto& candle : marketData.historicalCandles(symbol, timeframe, fromMs, toMs, limit)) {
+            candles.push_back(serialization::candleToJson(candle));
         }
         crow::json::wvalue data;
         data["symbol"] = symbol;
-        data["points"] = crow::json::wvalue(std::move(points));
+        data["timeframe"] = timeframe;
+        data["fromMs"] = fromMs;
+        data["toMs"] = toMs;
+        data["candles"] = crow::json::wvalue(std::move(candles));
         return ok(std::move(data));
     });
 }

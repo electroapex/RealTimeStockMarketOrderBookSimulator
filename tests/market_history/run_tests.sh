@@ -36,9 +36,11 @@ if ! g++ -std=c++17 -O2 \
     -I"$PROJECT_ROOT/backend/build/_deps/asio-src/asio/include" \
     "$TEST_FILE" \
     "$PROJECT_ROOT/backend/src/market/MarketData.cpp" \
-    "$PROJECT_ROOT/backend/src/util/HttpClient.cpp" \
+    "$PROJECT_ROOT/backend/src/market/HistoricalDataStore.cpp" \
+    "$PROJECT_ROOT/backend/src/market/ReplayEngine.cpp" \
+    "$PROJECT_ROOT/backend/src/util/Sha256.cpp" \
     "$PROJECT_ROOT/backend/src/util/TimeUtil.cpp" \
-    -lcurl -pthread \
+    -pthread \
     -o "$OUTPUT_DIR/market_history_test"; then
     echo "ERROR: Compilation failed."
     exit 1

@@ -6,13 +6,19 @@
 
 #include "websocket/WebSocketRoutes.hpp"
 
+#include <utility>
+
 namespace websocket {
 
-void WebSocketRoutes::registerRoutes(crow::SimpleApp& app, WebSocketManager& manager) {
+void WebSocketRoutes::registerRoutes(crow::SimpleApp& app, WebSocketManager& manager,
+                                     std::function<crow::json::wvalue()> initialStatus) {
     CROW_WEBSOCKET_ROUTE(app, "/ws")
-        .onopen([&manager](crow::websocket::connection& connection) {
+        .onopen([&manager, initialStatus = std::move(initialStatus)](crow::websocket::connection& connection) {
             manager.add(&connection);
             manager.sendHello(connection);
+            if (initialStatus) {
+                manager.sendEvent(connection, "replay.status", initialStatus());
+            }
         })
         .onclose([&manager](crow::websocket::connection& connection, const std::string&) {
             manager.remove(&connection);

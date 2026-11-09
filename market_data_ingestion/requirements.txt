@@ -1,0 +1,6 @@
+# No third-party packages are required.
+#
+# The ingestion utility uses only the Python standard library:
+# urllib.request, csv, zipfile, hashlib, json, argparse, datetime and pathlib.
+#
+# If a dependency is ever added, pin it here and document why in README.md.

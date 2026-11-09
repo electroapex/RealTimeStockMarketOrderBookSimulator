@@ -1,8 +1,10 @@
 // Test suite: market data history (48-hour rolling window, persistence, pruning, bucketing)
 // Compile from project root:
 //   g++ -std=c++17 -O2 -Ibackend/src -Ibackend/build/_deps/crow-src/include -Ibackend/build/_deps/asio-src/asio/include \
-//       tests/market_history_test.cpp backend/src/market/MarketData.cpp backend/src/util/HttpClient.cpp backend/src/util/TimeUtil.cpp \
-//       -lcurl -pthread -o /tmp/opencode/market_history_test
+//       tests/market_history/market_history_test.cpp backend/src/market/MarketData.cpp \
+//       backend/src/market/HistoricalDataStore.cpp backend/src/market/ReplayEngine.cpp \
+//       backend/src/util/Sha256.cpp backend/src/util/TimeUtil.cpp \
+//       -pthread -o /tmp/opencode/market_history_test
 //
 // Run:
 //   /tmp/opencode/market_history_test
@@ -144,60 +146,57 @@ int main() {
         service2.stop();
     }
 
-    // ============ Test 6: recordTrade adds history point ============
+    // ============ Test 6: recordTrade updates lastTradePrice only ============
     {
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         market::MarketDataService service(instruments, config);
         const long long t = now;
 
+        const auto before = service.history(sym, service.historyCapacity());
+        const double beforePrice = before.empty() ? 0.0 : before.back().price;
+
         market::Quote q = service.recordTrade(sym, 150.50, t);
-        CHECK(q.price == 150.50, "recordTrade updates quote price");
-        CHECK(q.hasData, "recordTrade sets hasData=true");
+        CHECK(q.hasLastTrade, "recordTrade sets hasLastTrade=true");
+        CHECK(q.lastTradePrice == 150.50, "recordTrade updates lastTradePrice");
+        CHECK(q.price == 0.0, "recordTrade does not invent a reference price");
 
         auto points = service.history(sym, service.historyCapacity());
-        std::cout << "Test 6 - points after recordTrade=" << points.size() << "\n";
-        // Simulated mode also pre-fills 2880 points, plus 1 from recordTrade
-        CHECK(points.size() >= 2880, "recordTrade adds to pre-filled history");
-        CHECK(points.back().price == 150.50, "recordTrade history point is the latest (price=150.50)");
+        std::cout << "Test 6 - points before=" << before.size() << " after=" << points.size() << "\n";
+        CHECK(points.size() == before.size(), "recordTrade does not append to reference history");
+        CHECK(points.empty() || points.back().price == beforePrice,
+              "recordTrade does not overwrite the latest reference point");
         service.stop();
     }
 
-    // ============ Test 7: Stale provider time still grows history (the bug fix) ============
+    // ============ Test 7: last trade time is independent of reference time ============
     {
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         market::MarketDataService service(instruments, config);
 
-        // recordTrade with a stale time (1 hour ago). Before the fix, appendHistoryLocked
-        // rejected stale times (bucket < lastBucket). After the fix, it adds a point
-        // at lastBucket + 1 minute so history keeps growing.
-        const long long staleTime = now - 3600000LL;  // 1 hour ago
-        market::Quote q = service.recordTrade(sym, 200.0, staleTime);
+        const auto before = service.history(sym, service.historyCapacity());
+        const long long tradeTime = now - 3600000LL;  // one hour ago
+        market::Quote q = service.recordTrade(sym, 200.0, tradeTime);
+        CHECK(q.hasLastTrade && q.lastTradePrice == 200.0, "trade price recorded");
+        CHECK(q.lastTradeTimeMs == tradeTime, "trade time recorded independently");
+        CHECK(q.price != 200.0, "trade price does not replace the reference price");
+
         auto points = service.history(sym, service.historyCapacity());
-        std::cout << "Test 7 - points after stale-time recordTrade=" << points.size() << "\n";
-        if (points.size() >= 2) {
-            std::cout << "Test 7 - last price=" << points.back().price
-                      << " last timeMs=" << points.back().timeMs << " now=" << now << "\n";
-        }
-        CHECK(points.size() >= 2881, "stale provider time still grows history (bug fix)");
-        CHECK(points.back().price == 200.0, "stale provider time point has correct price");
-        CHECK(points.back().timeMs > staleTime, "stale provider time point is not at the stale time");
+        CHECK(points.size() == before.size(), "stale trade time does not grow reference history");
         service.stop();
     }
 
     // ============ Test 8: history() respects limit parameter ============
     {
         market::MarketDataService service(instruments, config);
-        const long long base = now - 100 * minute;
-        for (int i = 0; i < 100; ++i) {
-            service.recordTrade(sym, 100.0 + i, base + i * minute);
-        }
+        const auto all = service.history(sym, service.historyCapacity());
         auto points = service.history(sym, 10);
         CHECK(points.size() == 10, "history(limit=10) returns exactly 10 points");
-        // Should return the most recent 10 points from our 100 trades
-        CHECK(points.front().price == 190.0, "history limit returns most recent points (first=190)");
-        CHECK(points.back().price == 199.0, "history limit returns most recent points (last=199)");
+        CHECK(!all.empty() && points.back().timeMs == all.back().timeMs,
+              "history limit returns the most recent point");
+        CHECK(points.front().timeMs < points.back().timeMs || points.size() == 1,
+              "limited history stays oldest-first");
         service.stop();
     }
 
@@ -209,47 +208,25 @@ int main() {
         service.stop();
     }
 
-    // ============ Test 10: Minute bucketing merges same-minute ticks ============
+    // ============ Test 10: repeated trades never create reference history ============
     {
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         market::MarketDataService service(instruments, config);
         const long long now2 = util::nowMs();
-        const long long base = now2 - (now2 % minute);  // start of current minute
-        const long long nextMinute = base + minute;     // a fresh future minute bucket
+        const long long base = now2 - (now2 % minute);
 
-        size_t before = service.history(sym, service.historyCapacity()).size();
-
-        // First tick in a new minute: adds a new point
-        service.recordTrade(sym, 100.0, nextMinute);
-        size_t afterFirst = service.history(sym, service.historyCapacity()).size();
-
-        // Second tick in the SAME minute: should NOT add another point
-        service.recordTrade(sym, 200.0, nextMinute + 30000);
-        size_t afterSecond = service.history(sym, service.historyCapacity()).size();
+        const size_t before = service.history(sym, service.historyCapacity()).size();
+        service.recordTrade(sym, 100.0, base);
+        const size_t afterFirst = service.history(sym, service.historyCapacity()).size();
+        const market::Quote q = service.recordTrade(sym, 200.0, base + 30000);
+        const size_t afterSecond = service.history(sym, service.historyCapacity()).size();
 
         std::cout << "Test 10 - before=" << before << " afterFirst=" << afterFirst
                   << " afterSecond=" << afterSecond << "\n";
-        CHECK(afterFirst == before + 1, "first tick in new minute adds one point");
-        CHECK(afterSecond == afterFirst, "second tick in same minute does not add another point (bucketing)");
-
-        auto allPoints = service.history(sym, service.historyCapacity());
-        std::cout << "Test 10 - total points=" << allPoints.size() << "\n";
-        if (!allPoints.empty()) {
-            std::cout << "Test 10 - last timeMs=" << allPoints.back().timeMs
-                      << " last price=" << allPoints.back().price
-                      << " nextMinute=" << nextMinute << "\n";
-        }
-        // The point at nextMinute (bucket start) should have been updated to the latest tick time
-        // and carry the second trade's price
-        bool foundBucket = false;
-        for (const auto& p : allPoints) {
-            if (p.timeMs >= nextMinute && p.timeMs < nextMinute + minute) {
-                foundBucket = true;
-                CHECK(p.price == 200.0, "second tick overwrites first in same bucket (price=200)");
-            }
-        }
-        CHECK(foundBucket, "bucket at next minute exists");
+        CHECK(afterFirst == before, "first trade does not add a reference point");
+        CHECK(afterSecond == before, "second trade in the same minute does not add a reference point");
+        CHECK(q.hasLastTrade && q.lastTradePrice == 200.0, "latest trade price is retained");
         service.stop();
     }
 

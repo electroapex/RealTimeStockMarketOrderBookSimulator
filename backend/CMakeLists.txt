@@ -66,9 +66,10 @@ add_executable(stock_simulator
     src/routes/health/HealthRoutes.cpp
     src/routes/orders/OrderRoutes.cpp
     src/routes/market/MarketRoutes.cpp
+    src/routes/replay/ReplayRoutes.cpp
     src/serialization/Json.cpp
     src/util/TimeUtil.cpp
-    src/util/HttpClient.cpp
+    src/util/Sha256.cpp
     src/websocket/WebSocketManager.cpp
     src/websocket/WebSocketRoutes.cpp
     src/database/connection/Database.cpp
@@ -78,6 +79,8 @@ add_executable(stock_simulator
     src/database/repositories/trade/TradeRepository.cpp
     src/orderbook/OrderBook.cpp
     src/matching/MatchingEngine.cpp
+    src/market/HistoricalDataStore.cpp
+    src/market/ReplayEngine.cpp
     src/market/MarketData.cpp
     src/trading/TradingService.cpp
     src/simulation/LiquidityBots.cpp
@@ -87,6 +90,7 @@ add_executable(stock_simulator
 target_compile_definitions(stock_simulator
     PRIVATE
         STOCKSIM_INSTRUMENTS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/instruments.csv"
+        STOCKSIM_HISTORICAL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/historical"
 )
 
 target_include_directories(stock_simulator

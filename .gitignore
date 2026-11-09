@@ -28,3 +28,10 @@ Thumbs.db
 
 # Test results
 tests/*/results/
+
+# Downloaded historical market data (provider licensing: not redistributable)
+backend/data/historical/
+
+# Python
+__pycache__/
+*.py[cod]
