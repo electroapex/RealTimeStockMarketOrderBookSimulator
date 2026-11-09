@@ -47,12 +47,20 @@ std::string row(long long timestamp, double open, double high, double low, doubl
            std::to_string(low) + "," + std::to_string(close) + "," + std::to_string(volume) + "\n";
 }
 
-std::string csv(long long start, int rows) {
-    std::string content = kHeader;
+std::string json(long long start, int rows) {
+    std::string content = "{\"symbol\":\"BTC\",\"timeframe\":\"1m\",\"metadata\":{\"source\":\"test\",\"interval\":\"1 minute\"},\"data\":[";
     for (int i = 0; i < rows; ++i) {
+        if (i) content += ",";
         const double base = 100.0 + i;
-        content += row(start + i * kMinute, base, base + 2.0, base - 1.0, base + 1.0, 10.0 + i);
+        const long long tsMinutes = (start + i * kMinute) / 60000LL;
+        content += "{\"timestamp\":" + std::to_string(tsMinutes) +
+                   ",\"open\":" + std::to_string(base) +
+                   ",\"high\":" + std::to_string(base + 2.0) +
+                   ",\"low\":" + std::to_string(base - 1.0) +
+                   ",\"close\":" + std::to_string(base + 1.0) +
+                   ",\"volume\":" + std::to_string(10.0 + i) + "}";
     }
+    content += "]}";
     return content;
 }
 
@@ -72,7 +80,7 @@ int main() {
     // ============ Test 1: valid CSV without a manifest ============
     {
         const std::string dir = root + "/no_manifest";
-        writeFile(dir + "/BTC_1m.csv", csv(kBase, 3));
+        writeFile(dir + "/BTC_1m.json", json(kBase, 3));
         market::HistoricalDataStore store(dir);
         auto report = store.load({"BTC"});
         CHECK(report.datasetsLoaded == 1, "loads a valid CSV without a manifest");
@@ -86,8 +94,8 @@ int main() {
     // ============ Test 2: manifest mapping + checksum ============
     {
         const std::string dir = root + "/mapped";
-        const std::string content = csv(kBase, 4);
-        writeFile(dir + "/BTCUSDT_1m.csv", content);
+        const std::string content = json(kBase, 4);
+        writeFile(dir + "/BTCUSDT_1m.json", content);
         writeFile(dir + "/manifest.json",
                   "{\"version\":1,\"symbols\":{\"BTCUSDT\":" +
                       manifestEntry("BTCUSDT", "BTC", util::sha256Hex(content), 4) + "}}");
@@ -102,7 +110,7 @@ int main() {
     // ============ Test 3: checksum mismatch is rejected ============
     {
         const std::string dir = root + "/bad_checksum";
-        writeFile(dir + "/BTCUSDT_1m.csv", csv(kBase, 2));
+        writeFile(dir + "/BTCUSDT_1m.json", json(kBase, 2));
         writeFile(dir + "/manifest.json",
                   "{\"version\":1,\"symbols\":{\"BTCUSDT\":" +
                       manifestEntry("BTCUSDT", "BTC", std::string(64, 'a'), 2) + "}}");
@@ -131,18 +139,18 @@ int main() {
     // ============ Test 5: invalid header ============
     {
         const std::string dir = root + "/bad_header";
-        writeFile(dir + "/BTC_1m.csv", "timestamp,open,high,low,close,volume\n" + row(kBase, 1, 2, 1, 1.5, 1));
+        writeFile(dir + "/BTC_1m.json", "{not json");
         market::HistoricalDataStore store(dir);
         auto report = store.load({"BTC"});
-        CHECK(report.datasetsLoaded == 0, "invalid header rejects the dataset");
-        CHECK(!report.errors.empty() && report.errors.front().find("invalid CSV header") != std::string::npos,
-              "invalid header is reported");
+        CHECK(report.datasetsLoaded == 0, "invalid JSON rejects the dataset");
+        CHECK(!report.errors.empty() && report.errors.front().find("invalid JSON") != std::string::npos,
+              "invalid JSON is reported");
     }
 
     // ============ Test 6: invalid numeric value ============
     {
         const std::string dir = root + "/bad_number";
-        writeFile(dir + "/BTC_1m.csv", std::string(kHeader) + std::to_string(kBase) + ",abc,2,1,1.5,1\n");
+        writeFile(dir + "/BTC_1m.json", "{\"symbol\":\"BTC\",\"timeframe\":\"1m\",\"data\":[{\"timestamp\":" + std::to_string(kBase/60000) + ",\"open\":\"abc\",\"high\":2,\"low\":1,\"close\":1.5,\"volume\":1}]}");
         market::HistoricalDataStore store(dir);
         auto report = store.load({"BTC"});
         CHECK(report.datasetsLoaded == 0, "non-numeric value rejects the dataset");
@@ -151,7 +159,7 @@ int main() {
     // ============ Test 7: invalid OHLC relationship ============
     {
         const std::string dir = root + "/bad_ohlc";
-        writeFile(dir + "/BTC_1m.csv", std::string(kHeader) + row(kBase, 10.0, 9.0, 8.0, 9.5, 1.0));
+        writeFile(dir + "/BTC_1m.json", "{\"symbol\":\"BTC\",\"timeframe\":\"1m\",\"data\":[{\"timestamp\":" + std::to_string(kBase/60000) + ",\"open\":10,\"high\":9,\"low\":8,\"close\":9.5,\"volume\":1}]}");
         market::HistoricalDataStore store(dir);
         auto report = store.load({"BTC"});
         CHECK(report.datasetsLoaded == 0, "high < open rejects the dataset");
@@ -160,11 +168,12 @@ int main() {
     // ============ Test 8: duplicate timestamps keep the last value ============
     {
         const std::string dir = root + "/duplicates";
-        std::string content = kHeader;
-        content += row(kBase, 100, 102, 99, 101, 10);
-        content += row(kBase, 200, 202, 199, 201, 20);
-        content += row(kBase + kMinute, 300, 302, 299, 301, 30);
-        writeFile(dir + "/BTC_1m.csv", content);
+        std::string content = "{\"symbol\":\"BTC\",\"timeframe\":\"1m\",\"data\":[";
+        content += "{\"timestamp\":" + std::to_string(kBase/60000) + ",\"open\":100,\"high\":102,\"low\":99,\"close\":101,\"volume\":10},";
+        content += "{\"timestamp\":" + std::to_string(kBase/60000) + ",\"open\":200,\"high\":202,\"low\":199,\"close\":201,\"volume\":20},";
+        content += "{\"timestamp\":" + std::to_string((kBase+kMinute)/60000) + ",\"open\":300,\"high\":302,\"low\":299,\"close\":301,\"volume\":30}";
+        content += "]}";
+        writeFile(dir + "/BTC_1m.json", content);
         market::HistoricalDataStore store(dir);
         auto report = store.load({"BTC"});
         const auto* data = store.dataset("BTC");
@@ -176,22 +185,23 @@ int main() {
     // ============ Test 9: empty dataset ============
     {
         const std::string dir = root + "/empty";
-        writeFile(dir + "/BTC_1m.csv", kHeader);
+        writeFile(dir + "/BTC_1m.json", "{\"symbol\":\"BTC\",\"timeframe\":\"1m\",\"data\":[]}");
         market::HistoricalDataStore store(dir);
         auto report = store.load({"BTC"});
-        CHECK(report.datasetsLoaded == 0, "header-only CSV is rejected");
+        CHECK(report.datasetsLoaded == 0, "empty JSON is rejected");
         CHECK(!report.errors.empty() && report.errors.front().find("no candles") != std::string::npos,
-              "empty CSV is reported");
+              "empty JSON is reported");
     }
 
     // ============ Test 10: chronological ordering ============
     {
         const std::string dir = root + "/ordering";
-        std::string content = kHeader;
-        content += row(kBase + 2 * kMinute, 102, 104, 101, 103, 2);
-        content += row(kBase, 100, 102, 99, 101, 1);
-        content += row(kBase + kMinute, 101, 103, 100, 102, 1);
-        writeFile(dir + "/BTC_1m.csv", content);
+        std::string content = "{\"symbol\":\"BTC\",\"timeframe\":\"1m\",\"data\":[";
+        content += "{\"timestamp\":" + std::to_string((kBase+2*kMinute)/60000) + ",\"open\":102,\"high\":104,\"low\":101,\"close\":103,\"volume\":2},";
+        content += "{\"timestamp\":" + std::to_string(kBase/60000) + ",\"open\":100,\"high\":102,\"low\":99,\"close\":101,\"volume\":1},";
+        content += "{\"timestamp\":" + std::to_string((kBase+kMinute)/60000) + ",\"open\":101,\"high\":103,\"low\":100,\"close\":102,\"volume\":1}";
+        content += "]}";
+        writeFile(dir + "/BTC_1m.json", content);
         market::HistoricalDataStore store(dir);
         store.load({"BTC"});
         const auto* data = store.dataset("BTC");
@@ -248,7 +258,7 @@ int main() {
     // ============ Test 14: lowerBound and range query ============
     {
         const std::string dir = root + "/query";
-        writeFile(dir + "/BTC_1m.csv", csv(kBase, 10));
+        writeFile(dir + "/BTC_1m.json", json(kBase, 10));
         market::HistoricalDataStore store(dir);
         store.load({"BTC"});
 
@@ -276,7 +286,7 @@ int main() {
     // ============ Test 15: manifest fallback when JSON is invalid ============
     {
         const std::string dir = root + "/bad_manifest";
-        writeFile(dir + "/BTC_1m.csv", csv(kBase, 2));
+        writeFile(dir + "/BTC_1m.json", json(kBase, 2));
         writeFile(dir + "/manifest.json", "{not json");
         market::HistoricalDataStore store(dir);
         auto report = store.load({"BTC"});

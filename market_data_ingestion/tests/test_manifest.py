@@ -8,7 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from utils import csv_store, manifest as manifest_utils
+from utils import json_store, manifest as manifest_utils
 from utils.validation import Candle
 
 
@@ -36,12 +36,12 @@ class ManifestTests(unittest.TestCase):
             manifest_utils.load_manifest(self.path)
 
     def test_build_entry_records_checksum_and_coverage(self):
-        csv_path = self.directory_path / "AAA_1m.csv"
+        csv_path = self.directory_path / "AAA_1m.json"
         candles = [
             Candle(1000, 1.0, 2.0, 0.5, 1.5, 10.0),
             Candle(2000, 1.5, 3.0, 1.0, 2.5, 20.0),
         ]
-        digest = csv_store.write_candles_atomic(csv_path, candles)
+        digest = json_store.write_candles_atomic(csv_path, candles)
         asset = {
             "datasetSymbol": "AAA",
             "instrumentSymbol": "AAA",

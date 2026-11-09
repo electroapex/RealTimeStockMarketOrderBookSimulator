@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fetch_historical_data as ingest
 from providers import FetchResult, MissingCredentialsError, ProviderError
-from utils import csv_store, manifest as manifest_utils
+from utils import json_store, manifest as manifest_utils
 from utils.validation import Candle
 
 NOW = int(datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc).timestamp() * 1000)
@@ -88,7 +88,7 @@ class IngestionTests(unittest.TestCase):
         second = ingest.run_ingestion(config, [("AAA", asset())], now_ms=NOW, fetchers={"fake": fetcher})
         self.assertEqual(second["succeeded"], 1)
 
-        candles, _, duplicates, _ = csv_store.read_candles(self.root / "AAA_1m.csv")
+        candles, _, duplicates, _ = json_store.read_candles(self.root / "AAA_1m.json")
         self.assertEqual(len(candles), 3)
         self.assertEqual(duplicates, 0)
         self.assertEqual(len({candle.timestamp_ms for candle in candles}), 3)
@@ -108,18 +108,18 @@ class IngestionTests(unittest.TestCase):
         summary = ingest.run_ingestion(config, [("AAA", asset())], now_ms=NOW, fetchers={"fake": fetcher})
         self.assertEqual(summary["succeeded"], 1)
 
-        candles, _, _, _ = csv_store.read_candles(self.root / "AAA_1m.csv")
+        candles, _, _, _ = json_store.read_candles(self.root / "AAA_1m.json")
         self.assertEqual(len(candles), 1)
         self.assertEqual(candles[0].timestamp_ms, NOW - HOUR)
 
     def test_failure_for_one_asset_preserves_the_other_dataset(self):
-        b_path = self.root / "BBB_1m.csv"
-        b_candles = [Candle(NOW - 5000, 10.0, 11.0, 9.0, 10.5, 1.0)]
-        csv_store.write_candles_atomic(b_path, b_candles)
+        b_path = self.root / "BBB_1m.json"
+        b_candles = [Candle(NOW - MINUTE, 10.0, 11.0, 9.0, 10.5, 1.0)]
+        json_store.write_candles_atomic(b_path, b_candles)
         manifest = {
             "version": 1,
             "generatedAtMs": 1,
-            "symbols": {"BBB": {"rows": 1, "sha256": csv_store.sha256_file(b_path)}},
+            "symbols": {"BBB": {"rows": 1, "sha256": json_store.sha256_file(b_path)}},
         }
         manifest_utils.save_manifest_atomic(self.root / "manifest.json", manifest)
 
@@ -135,17 +135,17 @@ class IngestionTests(unittest.TestCase):
 
         self.assertEqual(summary["succeeded"], 1)
         self.assertEqual(summary["failed"], 1)
-        self.assertTrue((self.root / "AAA_1m.csv").exists())
-        self.assertEqual(csv_store.read_candles(b_path)[0], b_candles)
+        self.assertTrue((self.root / "AAA_1m.json").exists())
+        self.assertEqual(json_store.read_candles(b_path)[0], b_candles)
         self.assertEqual(
             manifest_utils.load_manifest(self.root / "manifest.json")["symbols"]["BBB"],
-            {"rows": 1, "sha256": csv_store.sha256_file(b_path)},
+            {"rows": 1, "sha256": json_store.sha256_file(b_path)},
         )
 
     def test_missing_credentials_skips_and_preserves_existing_data(self):
-        b_path = self.root / "BBB_1m.csv"
-        b_candles = [Candle(NOW - 5000, 10.0, 11.0, 9.0, 10.5, 1.0)]
-        csv_store.write_candles_atomic(b_path, b_candles)
+        b_path = self.root / "BBB_1m.json"
+        b_candles = [Candle(NOW - MINUTE, 10.0, 11.0, 9.0, 10.5, 1.0)]
+        json_store.write_candles_atomic(b_path, b_candles)
         before = b_path.read_bytes()
 
         fetcher = FakeFetcher({"BBB": [MissingCredentialsError("POLYGON_API_KEY is not set")]})
@@ -165,7 +165,7 @@ class IngestionTests(unittest.TestCase):
 
         summary = ingest.run_ingestion(config, [("AAA", asset())], now_ms=NOW, fetchers={"fake": fetcher})
         self.assertEqual(summary["succeeded"], 1)
-        self.assertFalse((self.root / "AAA_1m.csv").exists())
+        self.assertFalse((self.root / "AAA_1m.json").exists())
 
     def test_status_report_reads_manifest_and_csv(self):
         fetcher = FakeFetcher({"AAA": [[row(NOW - HOUR)]]})

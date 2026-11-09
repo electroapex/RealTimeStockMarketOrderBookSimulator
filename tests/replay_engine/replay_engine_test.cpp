@@ -57,12 +57,20 @@ std::string row(long long timestamp, double open, double high, double low, doubl
            std::to_string(low) + "," + std::to_string(close) + "," + std::to_string(volume) + "\n";
 }
 
-std::string csv(long long firstOpen, int rows) {
-    std::string content = kHeader;
+std::string json(long long firstOpen, int rows, const std::string& symbol) {
+    std::string content = "{\"symbol\":\"" + symbol + "\",\"timeframe\":\"1m\",\"data\":[";
     for (int i = 0; i < rows; ++i) {
+        if (i) content += ",";
         const double base = 100.0 + i;
-        content += row(firstOpen + i * kMinute, base, base + 2.0, base - 1.0, base + 1.0, 10.0 + i);
+        const long long tsMinutes = (firstOpen + i * kMinute) / 60000LL;
+        content += "{\"timestamp\":" + std::to_string(tsMinutes) +
+                   ",\"open\":" + std::to_string(base) +
+                   ",\"high\":" + std::to_string(base + 2.0) +
+                   ",\"low\":" + std::to_string(base - 1.0) +
+                   ",\"close\":" + std::to_string(base + 1.0) +
+                   ",\"volume\":" + std::to_string(10.0 + i) + "}";
     }
+    content += "]}";
     return content;
 }
 
@@ -85,10 +93,10 @@ Fixture buildFixture(const std::string& root) {
     std::filesystem::create_directories(fixture.dir);
 
     // BTC opens at base, ETH one minute later; both have five candles.
-    fixture.btcCsv = csv(kBase, 5);
-    fixture.ethCsv = csv(kBase + kMinute, 5);
-    writeFile(fixture.dir + "/BTCUSDT_1m.csv", fixture.btcCsv);
-    writeFile(fixture.dir + "/ETHUSDT_1m.csv", fixture.ethCsv);
+    fixture.btcCsv = json(kBase, 5, "BTC");
+    fixture.ethCsv = json(kBase + kMinute, 5, "ETH");
+    writeFile(fixture.dir + "/BTCUSDT_1m.json", fixture.btcCsv);
+    writeFile(fixture.dir + "/ETHUSDT_1m.json", fixture.ethCsv);
     writeFile(fixture.dir + "/manifest.json",
               "{\"version\":1,\"symbols\":{\"BTCUSDT\":" +
                   manifestEntry("BTCUSDT", "BTC", util::sha256Hex(fixture.btcCsv), 5) +

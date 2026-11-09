@@ -22,7 +22,7 @@ from pathlib import Path
 
 from providers import FetchResult, ProviderError
 from utils import timeutil
-from utils.csv_store import sha256_file
+from utils.json_store import sha256_file
 
 USER_AGENT = "realTimeStockMarketOrderBookSimulator-ingestion/1.0"
 

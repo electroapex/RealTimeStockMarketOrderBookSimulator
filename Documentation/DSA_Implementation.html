@@ -97,6 +97,7 @@
 <tr><td>Queue (FIFO)</td><td>Arrival order for price-time fairness in matching</td><td><code>matching/MatchingEngine.*</code>, <code>dsa/data-structures/queue/Queue.hpp</code></td><td>Buffer WebSocket events while a REST re-sync is in flight, then apply them in order</td><td><code>services/websocket/socket.js</code>, <code>dsa/data-structures/queue/Queue.js</code></td></tr>
 <tr><td>Hash Table</td><td>O(1) order lookup by id for cancel/status changes</td><td><code>matching/MatchingEngine.*</code>, <code>dsa/data-structures/hash-table/HashTable.hpp</code></td><td>O(1) price-alert lookup by symbol on every quote tick</td><td><code>features/alerts/alertsSlice.js</code>, <code>services/websocket/socket.js</code>, <code>dsa/data-structures/hash-table/HashTable.js</code></td></tr>
 <tr><td>Binary search</td><td>Validate a symbol against the sorted instrument list</td><td><code>market/MarketData.cpp</code>, <code>dsa/algorithms/searching/binarySearch.hpp</code></td><td>Find the selected instrument in the symbol-sorted list</td><td><code>features/markets/marketSlice.js</code>, <code>dsa/algorithms/searching/binarySearch.js</code></td></tr>
+<tr><td>lowerBound / upperBound</td><td>Historical range lookup and replay seeking over sorted timestamps</td><td><code>market/HistoricalDataStore.cpp</code>, <code>market/ReplayEngine.cpp</code>, <code>dsa/algorithms/searching/lowerBound.hpp</code></td><td>Not used directly in the frontend</td><td>-</td></tr>
 </table>
 
 <h1>3. Heap / Priority Queue</h1>
@@ -154,6 +155,10 @@
 <p><strong>Files:</strong> <code>frontend/src/dsa/algorithms/searching/binarySearch.js</code>, <code>frontend/src/features/markets/marketSlice.js</code> (<code>selectStockBySymbol</code>).</p>
 <p><strong>Real problem solved:</strong> the selected symbol is read on every render of the main pages. Binary search gives O(log n) lookup over a list that is already sorted for display.</p>
 
+<h2>7.3 Backend: replay seek and historical range lookup</h2>
+<p><code>lowerBound</code> finds the first timestamp not less than a target in a sorted timestamp array; <code>upperBound</code> finds the first timestamp greater than it. <code>HistoricalDataStore</code> uses them for bounded range queries and timeframe aggregation, and <code>ReplayEngine::seek</code> uses <code>lowerBound</code> to position the replay at the last candle whose close time is not after the requested timestamp. Both run in O(log n) and operate on immutable, sorted data, so replay seeking never re-scans the dataset.</p>
+<p><strong>Files:</strong> <code>backend/src/dsa/algorithms/searching/lowerBound.hpp</code>, <code>backend/src/market/HistoricalDataStore.cpp</code>, <code>backend/src/market/ReplayEngine.cpp</code>.</p>
+
 <h1>8. Supporting structures in the 48-hour market-history pipeline</h1>
 <p>The custom DSA library is not the only data-structure work in the project. The market-history feature uses the following standard-library structures:</p>
 <ul>
@@ -173,6 +178,7 @@
 <tr><td>Enqueue / dequeue an order or event</td><td>Queue</td><td>O(1) amortised</td><td>O(1) amortised</td></tr>
 <tr><td>Find an order by id</td><td>Hash table</td><td>O(1)</td><td>O(n)</td></tr>
 <tr><td>Find a symbol</td><td>Binary search</td><td>O(log n)</td><td>O(log n)</td></tr>
+<tr><td>Find a timestamp boundary</td><td>lowerBound / upperBound</td><td>O(log n)</td><td>O(log n)</td></tr>
 <tr><td>Append/prune a history point</td><td>Deque</td><td>O(1) amortised</td><td>O(1) amortised</td></tr>
 </table>
 
@@ -184,6 +190,9 @@
 <tr><td><code>backend/src/dsa/data-structures/queue/Queue.hpp</code></td><td>FIFO arrival queue in the matching engine</td></tr>
 <tr><td><code>backend/src/dsa/data-structures/hash-table/HashTable.hpp</code></td><td>Order-id index in the matching engine</td></tr>
 <tr><td><code>backend/src/dsa/algorithms/searching/binarySearch.hpp</code></td><td>Symbol validation over sorted instruments</td></tr>
+<tr><td><code>backend/src/dsa/algorithms/searching/lowerBound.hpp</code></td><td>Historical range lookup and replay seeking</td></tr>
+<tr><td><code>backend/src/market/HistoricalDataStore.*</code></td><td>CSV loading, validation, lower/upper-bound queries, timeframe aggregation</td></tr>
+<tr><td><code>backend/src/market/ReplayEngine.*</code></td><td>Virtual clock, heap merge, seek, replay state machine</td></tr>
 <tr><td><code>backend/src/matching/MatchingEngine.*</code></td><td>Heap, BST-independent matching, queue and hash-table integration</td></tr>
 <tr><td><code>backend/src/orderbook/OrderBook.*</code></td><td>BST price-level integration</td></tr>
 <tr><td><code>backend/src/market/MarketData.*</code></td><td>Binary search, rolling deque history and local persistence</td></tr>

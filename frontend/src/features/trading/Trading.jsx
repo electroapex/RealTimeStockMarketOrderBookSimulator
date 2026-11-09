@@ -17,9 +17,10 @@ import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { PriceSeriesChart } from '../../components/ui/PriceSeriesChart';
-import { CandleChart } from '../../components/ui/CandleChart';
+import { CandlestickChart } from '../../components/ui/CandlestickChart';
 import { OrderBookDepth } from '../../components/ui/OrderBookDepth';
 import { OrderEntryForm } from './components/OrderEntryForm';
+import ReplayControls from '../replay/ReplayControls';
 import { OpenOrdersTable } from './components/OpenOrdersTable';
 import { formatCurrency, formatPercent } from '../../utils/format';
 
@@ -114,6 +115,12 @@ export default function Trading() {
               {formatPercent(activeStock?.changePercent)}
             </p>
           </div>
+          <div className="text-right">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-faint)]">Last trade</p>
+            <p className="font-mono text-[14px] font-bold tabular-nums tracking-tight text-[var(--ink)]">
+              {activeStock?.lastTradePrice != null ? formatCurrency(activeStock.lastTradePrice) : '—'}
+            </p>
+          </div>
         </div>
       </div>
 
@@ -123,8 +130,8 @@ export default function Trading() {
             <PriceSeriesChart symbol={selectedSymbol} height={300}/>
           </Card>
 
-          <Card title={`Candles — ${selectedSymbol}`} description="OHLCV built from executed trades in this simulator">
-            <CandleChart symbol={selectedSymbol} height={280}/>
+          <Card title={`Candles — ${selectedSymbol}`} description="OHLCV candles from the backend (historical aggregation or executed trades)">
+            <CandlestickChart symbol={selectedSymbol} height={300}/>
           </Card>
 
           <Card title="Market depth" description="Resting orders in this simulator. Click a level to pre-fill the order">
@@ -144,5 +151,7 @@ export default function Trading() {
       <Card title="Open orders" description={`${openOrders.length} working order${openOrders.length === 1 ? '' : 's'} in the simulator`} action={openOrders.length > 0 ? (<Badge variant="neutral">{openOrders.length} active</Badge>) : undefined}>
         <OpenOrdersTable orders={openOrders} onCancelOrder={handleCancelOrder}/>
       </Card>
+
+      <ReplayControls />
     </div>);
 }

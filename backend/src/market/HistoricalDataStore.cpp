@@ -127,7 +127,7 @@ bool HistoricalDataStore::readManifest(std::map<std::string, ManifestEntry>& byI
     return true;
 }
 
-bool HistoricalDataStore::loadCsv(const std::string& instrumentSymbol, const ManifestEntry& entry,
+bool HistoricalDataStore::loadJson(const std::string& instrumentSymbol, const ManifestEntry& entry,
                                   HistoricalDataset& dataset, std::string& error,
                                   std::size_t& duplicates) const {
     std::ifstream file(dataset.path);
@@ -135,57 +135,81 @@ bool HistoricalDataStore::loadCsv(const std::string& instrumentSymbol, const Man
         error = "cannot open " + dataset.path;
         return false;
     }
-
-    std::string line;
-    if (!std::getline(file, line)) {
-        error = "empty CSV: " + dataset.path;
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    auto json = crow::json::load(buffer.str());
+    if (!json) {
+        error = "invalid JSON: " + dataset.path;
         return false;
     }
-    if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
-        static_cast<unsigned char>(line[1]) == 0xBB && static_cast<unsigned char>(line[2]) == 0xBF) {
-        line.erase(0, 3);  // tolerate a UTF-8 BOM, but still require the exact header
+    if (!json.has("symbol") || !json.has("timeframe") || !json.has("data")) {
+        error = "missing required field in " + dataset.path;
+        return false;
     }
-    if (trim(line) != kHeader) {
-        error = "invalid CSV header in " + dataset.path + " (expected \"" + kHeader + "\")";
+    if (json["symbol"].t() != crow::json::type::String ||
+        json["timeframe"].t() != crow::json::type::String ||
+        json["data"].t() != crow::json::type::List) {
+        error = "invalid field types in " + dataset.path;
+        return false;
+    }
+    const std::string jsonSymbol = json["symbol"].s();
+    const std::string jsonTimeframe = json["timeframe"].s();
+    if (jsonSymbol != instrumentSymbol) {
+        error = "symbol mismatch in " + dataset.path + " (expected " + instrumentSymbol +
+                ", got " + jsonSymbol + ")";
+        return false;
+    }
+    if (jsonTimeframe != "1m") {
+        error = "unsupported timeframe in " + dataset.path + ": " + jsonTimeframe;
         return false;
     }
 
     std::vector<Candle> candles;
-    if (entry.rows > 0 && static_cast<unsigned long long>(entry.rows) <
-                              static_cast<unsigned long long>(std::numeric_limits<std::size_t>::max())) {
-        candles.reserve(static_cast<std::size_t>(entry.rows));
-    }
-
-    std::size_t lineNumber = 1;
-    while (std::getline(file, line)) {
-        ++lineNumber;
-        if (trim(line).empty()) continue;
-        const auto parts = splitCsv(line);
-        if (parts.size() != 6) {
-            error = "invalid row in " + dataset.path + " line " + std::to_string(lineNumber) +
-                    " (expected 6 fields)";
+    const auto& rows = json["data"];
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto& row = rows[i];
+        if (row.t() != crow::json::type::Object) {
+            error = "invalid row in " + dataset.path + " index " + std::to_string(i);
+            return false;
+        }
+        if (!row.has("timestamp") || !row.has("open") || !row.has("high") ||
+            !row.has("low") || !row.has("close") || !row.has("volume")) {
+            error = "missing OHLCV field in " + dataset.path + " index " + std::to_string(i);
             return false;
         }
         Candle candle;
-        if (!parseLongLong(parts[0], candle.timestampMs) || candle.timestampMs <= 0) {
-            error = "invalid timestamp in " + dataset.path + " line " + std::to_string(lineNumber);
+        // timestamp is stored in minutes; convert to milliseconds.
+        if (row["timestamp"].t() != crow::json::type::Number) {
+            error = "invalid timestamp in " + dataset.path + " index " + std::to_string(i);
             return false;
         }
-        if (!parseDouble(parts[1], candle.open) || !parseDouble(parts[2], candle.high) ||
-            !parseDouble(parts[3], candle.low) || !parseDouble(parts[4], candle.close) ||
-            !parseDouble(parts[5], candle.volume)) {
-            error = "invalid numeric value in " + dataset.path + " line " + std::to_string(lineNumber);
+        const double timestampMinutes = row["timestamp"].d();
+        const long long minutes = static_cast<long long>(timestampMinutes);
+        if (static_cast<double>(minutes) != timestampMinutes || minutes <= 0) {
+            error = "invalid timestamp in " + dataset.path + " index " + std::to_string(i);
+            return false;
+        }
+        candle.timestampMs = minutes * 60000LL;
+        auto parseField = [&](const char* name, double& target) -> bool {
+            if (row[name].t() != crow::json::type::Number) return false;
+            target = row[name].d();
+            return std::isfinite(target);
+        };
+        if (!parseField("open", candle.open) || !parseField("high", candle.high) ||
+            !parseField("low", candle.low) || !parseField("close", candle.close) ||
+            !parseField("volume", candle.volume)) {
+            error = "invalid numeric value in " + dataset.path + " index " + std::to_string(i);
             return false;
         }
         if (!validatePrices(candle)) {
-            error = "invalid OHLC relationship in " + dataset.path + " line " + std::to_string(lineNumber);
+            error = "invalid OHLC relationship in " + dataset.path + " index " + std::to_string(i);
             return false;
         }
         candles.push_back(candle);
     }
 
     if (candles.empty()) {
-        error = "CSV contains no candles: " + dataset.path;
+        error = "JSON contains no candles: " + dataset.path;
         return false;
     }
 
@@ -197,8 +221,6 @@ bool HistoricalDataStore::loadCsv(const std::string& instrumentSymbol, const Man
     dataset.candles.reserve(candles.size());
     for (const auto& candle : candles) {
         if (!dataset.candles.empty() && dataset.candles.back().timestampMs == candle.timestampMs) {
-            // Phase 2 promises the newest provider value wins; preserve that
-            // policy even if a hand-edited file contains duplicates.
             dataset.candles.back() = candle;
             ++duplicates;
         } else {
@@ -241,7 +263,7 @@ HistoricalDataStore::LoadReport HistoricalDataStore::load(const std::vector<std:
         HistoricalDataset dataset;
         dataset.datasetSymbol = entry.datasetSymbol;
         dataset.sha256 = entry.sha256;
-        dataset.path = (std::filesystem::path(directory_) / (entry.datasetSymbol + "_1m.csv")).string();
+        dataset.path = (std::filesystem::path(directory_) / (entry.datasetSymbol + "_1m.json")).string();
 
         std::error_code existsError;
         if (!std::filesystem::exists(dataset.path, existsError)) {
@@ -270,7 +292,7 @@ HistoricalDataStore::LoadReport HistoricalDataStore::load(const std::vector<std:
 
         std::size_t duplicates = 0;
         std::string error;
-        if (!loadCsv(instrument, entry, dataset, error, duplicates)) {
+        if (!loadJson(instrument, entry, dataset, error, duplicates)) {
             errors_.push_back(error);
             report_.errors.push_back(error);
             continue;

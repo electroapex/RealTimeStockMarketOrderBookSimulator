@@ -87,6 +87,40 @@ export async function getPriceHistory(symbol, limit = 3000) {
     return request(`/market/history/${encodeURIComponent(symbol)}?limit=${limit}`);
 }
 
+/** Aggregated historical candles for one symbol (historical mode only). */
+export async function getHistoricalCandles(symbol, timeframe = '1m', fromMs = 0, toMs = 0, limit = 500) {
+    const params = new URLSearchParams({ timeframe, limit: String(limit) });
+    if (fromMs > 0) params.set('from', String(fromMs));
+    if (toMs > 0) params.set('to', String(toMs));
+    return request(`/market/history/${encodeURIComponent(symbol)}?${params.toString()}`);
+}
+
+/** Replay status. */
+export async function getReplayStatus() {
+    return request('/replay/status');
+}
+export async function startReplay() {
+    return request('/replay/start', { method: 'POST' });
+}
+export async function pauseReplay() {
+    return request('/replay/pause', { method: 'POST' });
+}
+export async function resumeReplay() {
+    return request('/replay/resume', { method: 'POST' });
+}
+export async function stopReplay() {
+    return request('/replay/stop', { method: 'POST' });
+}
+export async function restartReplay() {
+    return request('/replay/restart', { method: 'POST' });
+}
+export async function setReplaySpeed(speed) {
+    return request('/replay/speed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ speed }) });
+}
+export async function seekReplay(timestampMs) {
+    return request('/replay/seek', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timestampMs }) });
+}
+
 export async function getPortfolio() {
     return request('/portfolio');
 }
@@ -130,5 +164,14 @@ export const api = {
     getMarketStatus,
     getMarketPrice,
     getPriceHistory,
+    getHistoricalCandles,
+    getReplayStatus,
+    startReplay,
+    pauseReplay,
+    resumeReplay,
+    stopReplay,
+    restartReplay,
+    setReplaySpeed,
+    seekReplay,
     getPortfolio,
 };

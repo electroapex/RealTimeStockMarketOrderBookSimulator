@@ -18,6 +18,7 @@ import { realtimeReducer } from '../../features/realtime/realtimeSlice';
 import { marketDataModeReducer } from '../../features/market-data/marketDataModeSlice';
 import { alertsReducer, persistAlerts } from '../../features/alerts/alertsSlice';
 import { simulationReducer } from '../../features/simulation/simulationSlice';
+import { replayReducer } from '../../features/replay/replaySlice';
 export const store = configureStore({
     reducer: {
         market: marketReducer,
@@ -32,6 +33,7 @@ export const store = configureStore({
         marketDataMode: marketDataModeReducer,
         alerts: alertsReducer,
         simulation: simulationReducer,
+        replay: replayReducer,
     },
 });
 // Keep price alerts across reloads (browser-local; there are no accounts).

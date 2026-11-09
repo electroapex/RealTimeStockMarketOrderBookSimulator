@@ -18,6 +18,7 @@ import { orderUpdated } from '../../features/trading/tradingSlice';
 import { tradeExecuted } from '../../features/trading/tradesSlice';
 import { addNotification } from '../../features/notifications/notificationsSlice';
 import { simulationStatus } from '../../features/simulation/simulationSlice';
+import { setReplayStatus } from '../../features/replay/replaySlice';
 import { alertTriggered, alertIsReached, selectAlertsIndex } from '../../features/alerts/alertsSlice';
 import { setConnectionStatus, recordEvent } from '../../features/realtime/realtimeSlice';
 import { Queue } from '../../dsa';
@@ -64,6 +65,8 @@ export function connectWebSocket(dispatch, onConnected, getState) {
             dispatch(simulationStatus(data));
         } else if (type === 'orderbook.update') {
             dispatch(setOrderBook(data));
+        } else if (type === 'replay.status' || type.startsWith('replay.')) {
+            dispatch(setReplayStatus(data));
         }
     }
 

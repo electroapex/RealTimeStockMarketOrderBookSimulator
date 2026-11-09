@@ -22,7 +22,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from providers import FetchResult, MissingCredentialsError, ProviderError, binance, polygon
-from utils import csv_store, manifest as manifest_utils, timeutil
+from utils import json_store, manifest as manifest_utils, timeutil
 from utils.validation import validate_rows
 
 FETCHERS = {
@@ -128,19 +128,19 @@ def run_ingestion(
 
     for symbol, asset in selected:
         log(f"[{symbol}] {asset['provider']}")
-        csv_path = output_dir / f"{symbol}_1m.csv"
+        json_path = output_dir / f"{symbol}_1m.json"
 
         try:
-            if csv_path.exists():
-                existing, rejected_existing, _, _ = csv_store.read_candles(csv_path)
+            if json_path.exists():
+                existing, rejected_existing, _, _ = json_store.read_candles(json_path)
             else:
                 existing, rejected_existing = [], 0
         except ValueError as error:
-            log(f"  result          : FAILED - existing CSV is invalid: {error}")
+            log(f"  result          : FAILED - existing JSON is invalid: {error}")
             summary["failed"] += 1
             continue
         if rejected_existing:
-            log(f"  warning         : {rejected_existing} invalid row(s) in the existing CSV were ignored")
+            log(f"  warning         : {rejected_existing} invalid row(s) in the existing JSON were ignored")
 
         latest_ms = existing[-1].timestamp_ms if existing else 0
         start_ms = cutoff_ms if not existing else max(cutoff_ms, latest_ms - overlap_ms)
@@ -171,7 +171,7 @@ def run_ingestion(
             continue
 
         validated, rejected, batch_duplicates, errors = validate_rows(result.rows)
-        merged, duplicates = csv_store.merge_candles(existing, validated, cutoff_ms)
+        merged, duplicates = json_store.merge_candles(existing, validated, cutoff_ms)
         duplicates += batch_duplicates
         added = _new_or_updated(existing, merged)
         changed = len(merged) != len(existing) or added > 0
@@ -186,7 +186,7 @@ def run_ingestion(
 
         if not merged:
             if changed:
-                csv_store.write_candles_atomic(csv_path, [])
+                json_store.write_candles_atomic(json_path, [], symbol=asset["instrumentSymbol"], timeframe=config["interval"])
                 manifest["symbols"].pop(symbol, None)
                 manifest["generatedAtMs"] = now_ms
                 manifest_utils.save_manifest_atomic(manifest_path, manifest)
@@ -195,9 +195,9 @@ def run_ingestion(
             continue
 
         if changed:
-            csv_store.write_candles_atomic(csv_path, merged)
+            json_store.write_candles_atomic(json_path, merged, symbol=asset["instrumentSymbol"], timeframe=config["interval"])
         manifest["symbols"][symbol] = manifest_utils.build_entry(
-            asset, asset["provider"], merged, csv_path, now_ms, config["interval"]
+            asset, asset["provider"], merged, json_path, now_ms, config["interval"]
         )
         manifest["generatedAtMs"] = now_ms
         manifest_utils.save_manifest_atomic(manifest_path, manifest)
@@ -228,16 +228,16 @@ def status_report(config: dict, selected: list[tuple[str, dict]], log=print) -> 
     failures = 0
 
     for symbol, asset in selected:
-        csv_path = output_dir / f"{symbol}_1m.csv"
+        json_path = output_dir / f"{symbol}_1m.json"
         entry = manifest.get("symbols", {}).get(symbol)
         state = "enabled" if asset.get("enabled") else "disabled"
         log(f"[{symbol}] {asset['provider']} ({state})")
-        if not csv_path.exists():
+        if not json_path.exists():
             log("  file            : missing")
             continue
 
         try:
-            candles, rejected, duplicates, _ = csv_store.read_candles(csv_path)
+            candles, rejected, duplicates, _ = json_store.read_candles(json_path)
         except ValueError as error:
             log(f"  file            : INVALID - {error}")
             failures += 1
@@ -251,7 +251,7 @@ def status_report(config: dict, selected: list[tuple[str, dict]], log=print) -> 
             )
         log(f"  rejected        : {rejected}, duplicates: {duplicates}")
 
-        actual_sha = csv_store.sha256_file(csv_path)
+        actual_sha = json_store.sha256_file(json_path)
         if entry:
             log(
                 f"  manifest        : {entry.get('rows')} rows, sha {str(entry.get('sha256', ''))[:12]}, "

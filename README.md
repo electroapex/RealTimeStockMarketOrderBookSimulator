@@ -206,7 +206,7 @@ Every custom structure is used in a real backend **and** frontend code path. The
 `MARKET_DATA_MODE=auto|historical|simulated`. The legacy value `live` is accepted and normalized to `auto` with a note (Finnhub was removed). In `auto` mode the backend loads `backend/data/historical/` at start-up: if at least one valid dataset loads it runs in **historical** mode, otherwise it deterministically **simulates** prices. A symbol with no usable dataset stays without historical data; it is never silently simulated. The two modes never mix.
 
 ### Historical mode
-- `HistoricalDataStore` loads one `manifest.json` plus one `<datasetSymbol>_1m.csv` per instrument. It validates the header (`timestamp_ms,open,high,low,close,volume`), timestamps, numeric values and OHLC relationships, sorts/deduplicates duplicates (newest wins), verifies the manifest SHA-256 when present, and rejects anything invalid rather than treating it as market data.
+- `HistoricalDataStore` loads one `manifest.json` plus one `<datasetSymbol>_1m.json` per instrument. It validates the JSON structure, symbol/timeframe, timestamps (stored in minutes), numeric values and OHLC relationships, sorts/deduplicates duplicates (newest wins), verifies the manifest SHA-256 when present, and rejects anything invalid rather than treating it as market data.
 - `ReplayEngine` replays the immutable store through a virtual clock. A candle whose open time is `T` is published only at its closing time `T + 60_000` — never earlier (no look-ahead). The multi-instrument merge keeps one cursor per instrument in a min-heap ordered by `(closeTime, symbol)`, so the full merge is `O(N log k)` and `stats.heapSize` is at most `k` (the instrument count), never the remaining candle count.
 - `dsa::lowerBound` / `dsa::upperBound` provide half-open range lookups (the existing `binarySearch` contract is unchanged). Timeframes: `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `1d` (UTC-aligned buckets; `1d` is an UTC day, not an exchange session).
 - Replay states: `stopped`, `playing`, `paused`, `completed`. Speeds exactly `1`, `2`, `5`, `10`, `30`, `60`. No dedicated replay thread: `MarketDataService::run()` drives `ReplayEngine::advance()` on every tick. Replay does not auto-start; a client POSTs `/api/replay/start`.
@@ -216,7 +216,7 @@ Every custom structure is used in a real backend **and** frontend code path. The
 ### Simulated mode
 Deterministic per-symbol price curve (pure function of symbol and UTC time) with a rolling 48-hour one-minute reference-price history at `GET /api/market/history/:symbol`, persisted to `backend/data/market_history.json` (mode-tagged so simulated and live history never mix). `recordTrade()` records last-trade fields only.
 
-Historical candle endpoint clips to `virtualTimeMs - 60_000` so no future candle leaks. Frontend compatibility: the current UI only knows `live`/`simulated`, so historical mode shows fallback labels until Phase 4; document only, frontend untouched.
+Historical candle endpoint clips to `virtualTimeMs - 60_000` so no future candle leaks. Phase 4 frontend work now consumes this endpoint via `CandlestickChart` and drives replay via `ReplayControls`.
 
 ## Historical Data Ingestion
 
@@ -224,7 +224,7 @@ Historical candle endpoint clips to `virtualTimeMs - 60_000` so no future candle
 
 - **Crypto:** Binance Data Collection (`data.binance.vision`) monthly and daily 1 m Kline archives for `BTCUSDT` and `ETHUSDT`, with the published `.CHECKSUM` verified before an archive is parsed or cached.
 - **Equities:** Polygon.io aggregates (`/v2/aggs/ticker/.../range/1/minute/...`) for `AAPL` and `GOOGL`. The other instruments from `backend/config/instruments.csv` are already listed in `config.json` and can be enabled individually.
-- **Output:** one file per asset, `backend/data/historical/<SYMBOL>_1m.csv`, header `timestamp_ms,open,high,low,close,volume`, UTC epoch milliseconds, ascending, validated and deduplicated. `manifest.json` records provider, dataset and instrument mapping, quote asset, interval, coverage, row count, SHA-256, license and the last successful update.
+- **Output:** one file per asset, `backend/data/historical/<SYMBOL>_1m.json`, with `symbol`, `timeframe`, `metadata` and a `data` array of `{timestamp, open, high, low, close, volume}` (timestamp in UTC epoch minutes), ascending, validated and deduplicated. `manifest.json` records provider, dataset and instrument mapping, quote asset, interval, coverage, row count, SHA-256, license and the last successful update.
 - **Window:** one calendar year, enforced per asset. Incremental runs start at the latest stored timestamp minus a five-minute overlap and request only what is missing; a failed provider call never overwrites an existing valid dataset.
 - **Licensing:** provider terms are non-commercial and do not permit public redistribution. `backend/data/historical/` is gitignored; only the utility, configuration and documentation are committed.
 
@@ -355,7 +355,7 @@ Each script compiles with `g++ -std=c++17` against `backend/src/` plus the fetch
 - No accounts, balances or holdings: Portfolio and Positions report executed activity per instrument.
 - No take-profit or trailing-stop orders (stop and stop-limit are supported; they trigger on the market-data price).
 - The always-on market maker and the optional liquidity bots are demonstration flow, always labelled BOT; price alerts are stored per browser.
-- Frontend compatibility: the current UI only knows `live`/`simulated`, so historical mode shows fallback labels until Phase 4; the frontend is not modified in this phase.
+- Frontend compatibility: Phase 4 now consumes historical mode in the UI (candlestick chart, replay controls, market-data label).
 - `.env.example` still lists stale `FINNHUB_*` variables; the file is intentionally untouched and those variables are ignored by the backend.
 - Verification: `scripts/verify-backend.mjs` needs a running backend and cannot be exercised under the no-server restriction; HTTP routing and WebSocket delivery are covered by unit fixtures only, not by an end-to-end HTTP run.
 

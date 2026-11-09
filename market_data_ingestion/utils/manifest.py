@@ -11,7 +11,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from utils.csv_store import sha256_file
+from utils.json_store import sha256_file
 
 
 def _empty_manifest() -> dict:

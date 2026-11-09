@@ -112,8 +112,8 @@ private:
     };
 
     bool readManifest(std::map<std::string, ManifestEntry>& byInstrument, std::string& error) const;
-    bool loadCsv(const std::string& instrumentSymbol, const ManifestEntry& entry,
-                 HistoricalDataset& dataset, std::string& error, std::size_t& duplicates) const;
+    bool loadJson(const std::string& instrumentSymbol, const ManifestEntry& entry,
+                  HistoricalDataset& dataset, std::string& error, std::size_t& duplicates) const;
 
     std::string directory_;
     std::map<std::string, HistoricalDataset> datasets_;

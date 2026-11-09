@@ -34,6 +34,7 @@ export const selectDataSourceLabel = (state) => {
     const { backendOnline, status } = state.marketDataMode;
     if (backendOnline === false) return 'Backend offline';
     if (!status) return 'Connecting…';
+    if (status.mode === 'historical') return status.stale ? 'Historical data (stale)' : 'Historical replay';
     if (status.mode === 'live') return status.stale ? 'Live data (stale)' : 'Live data';
     return 'Simulated data';
 };

@@ -199,7 +199,7 @@
 </div>
 
 <h1>1. Abstract</h1>
-<p>The Real-Time Stock Market Order Book Simulator is a trading simulator in which users place buy and sell orders, a C++ matching engine executes them with price-time priority, every order and trade is stored in MySQL inside a database transaction, and a React interface reflects the backend state in real time over REST and WebSocket. Prices come from a clearly labelled market-data service: a real provider (Finnhub) when an API key is configured, otherwise a deterministic simulation that is always labelled as simulated. An always-on market maker supplies two-sided liquidity around each quote, so market orders execute even when no other user is trading, and a 48-hour rolling quote history is kept in memory and persisted locally so the price chart survives restarts. The project exercises four classic data structures (heap, binary search tree, queue, hash table) and binary search in the matching path, and every one of them is also wired into a real frontend problem; the detailed file map is in <code>DSA_Implementation.html</code>.</p>
+<p>The Real-Time Stock Market Order Book Simulator is a trading simulator in which users place buy and sell orders, a C++ matching engine executes them with price-time priority, every order and trade is stored in MySQL inside a database transaction, and a React interface reflects the backend state in real time over REST and WebSocket. Market data comes from one of two clearly separated sources: a historical replay built from locally stored one-minute CSV datasets (loaded and validated by the C++ HistoricalDataStore and driven by the ReplayEngine), or a deterministic simulation that is always labelled as simulated. An always-on market maker supplies two-sided liquidity around each quote, so market orders execute even when no other user is trading, and a rolling quote history is kept in memory and persisted locally so the price chart survives restarts. The project exercises five classic data structures (heap, binary search tree, queue, hash table, and binary search / lower bound) in the matching and replay paths, and every one of them is also wired into a real frontend problem; the detailed file map is in <code>DSA_Implementation.html</code>.</p>
 <div class="note">This version of the document describes only functionality that is implemented and was verified (Section 11). Features that do not exist are listed in Section 13.</div>
 
 <h1>2. Objectives and Scope</h1>
@@ -224,9 +224,16 @@
 <tr><td>Crow HTTP + WebSocket server</td><td>REST routes, validation, JSON envelopes, event publishing.</td></tr>
 <tr><td>MatchingEngine</td><td>Per-symbol order books, matching, undo journal for rollback.</td></tr>
 <tr><td>MySQL repositories</td><td>Order and trade persistence, restart recovery.</td></tr>
-<tr><td>MarketDataService</td><td>Quotes: Finnhub (live) or deterministic simulation; quote history; pushes price events.</td></tr>
+<tr><td>MarketDataService</td><td>Quotes: historical replay (virtual clock) or deterministic simulation; quote history; pushes price events.</td></tr>
+<tr><td>HistoricalDataStore / ReplayEngine</td><td>Load and validate CSV datasets and manifest; replay through a virtual clock with heap merge and seek.</td></tr>
 <tr><td>TradingService</td><td>Single persist-then-publish entry point for orders, stop activation and the market maker.</td></tr>
 </table>
+<h2>3.1a Data flow</h2>
+<pre>Python ingestion (official providers) -> CSV + manifest -> HistoricalDataStore (C++)
+ReplayEngine (virtual clock) -> MarketDataService -> quotes -> TradingService -> MatchingEngine
+MatchingEngine -> MySQL (orders/trades) -> WebSocket events -> React/Redux frontend
+Simulated mode bypasses ingestion and uses deterministic prices; modes never mix.</pre>
+
 <h2>3.2 Order Lifecycle</h2>
 <ol>
   <li>The user submits an order; the frontend sends <code>POST /api/orders</code>.</li>
@@ -245,7 +252,7 @@
 <tr><td>Database</td><td>MySQL / MariaDB (InnoDB)</td></tr>
 <tr><td>Frontend</td><td>React 19, JavaScript, Redux Toolkit, Vite, Tailwind CSS v4</td></tr>
 <tr><td>Transport</td><td>REST (JSON) and WebSocket</td></tr>
-<tr><td>Market data</td><td>Finnhub <code>/quote</code> through <code>curl</code> (optional), deterministic simulation otherwise</td></tr>
+<tr><td>Market data</td><td>Historical replay from local one-minute CSV datasets (Python ingestion, C++ HistoricalDataStore/ReplayEngine), or deterministic simulation; provider ingestion optional</td></tr>
 </table>
 <p>Not used: Docker, PostgreSQL, Redis, Kafka.</p>
 
@@ -257,9 +264,9 @@
 <tr><td><code>matching/</code></td><td>MatchingEngine with <code>submitOrder</code>, <code>cancelOrder</code>, rollback journal.</td></tr>
 <tr><td><code>orderbook/</code></td><td><code>Order</code>/<code>Trade</code> structs; OrderBook (BST price levels).</td></tr>
 <tr><td><code>database/</code></td><td>Connection (reconnect, transactions), schema and migration, order and trade repositories.</td></tr>
-<tr><td><code>market/</code></td><td>MarketDataService, instrument loading from <code>config/instruments.csv</code>, 48-hour quote history and local persistence.</td></tr>
+<tr><td><code>market/</code></td><td>MarketDataService, HistoricalDataStore, ReplayEngine, instrument loading, quote history and persistence.</td></tr>
 <tr><td><code>trading/</code></td><td>TradingService: persist-then-publish order flow, stop activation, always-on market maker.</td></tr>
-<tr><td><code>routes/</code></td><td>Health, orders/trades/portfolio, market routes.</td></tr>
+<tr><td><code>routes/</code></td><td>Health, orders/trades/portfolio, market and replay routes.</td></tr>
 <tr><td><code>websocket/</code></td><td>Connection manager and event envelope.</td></tr>
 <tr><td><code>serialization/</code>, <code>util/</code></td><td>JSON mapping; UTC time helpers; curl HTTP client.</td></tr>
 <tr><td><code>dsa/</code></td><td><code>data-structures/</code> (Heap, BST, Queue, HashTable) and <code>algorithms/</code> (binary search).</td></tr>
@@ -280,11 +287,13 @@
 <p>The engine calls a persist callback after matching and before anything is published. The callback runs inside <code>Database::transaction</code>. Orders are upserted, trades are inserted (the primary key prevents duplicates). On failure the transaction is rolled back and the engine undoes the match (order books, heaps, counters) using its journal, so memory and database stay consistent. On start-up open orders are reloaded and the id counters continue after the highest stored <code>ORD-n</code> and <code>TRD-n</code>.</p>
 <h2>5.4 Timestamps (UTC)</h2>
 <p>Timestamps are epoch milliseconds inside C++, <code>DATETIME(3)</code> in MySQL with the connection time zone set to <code>+00:00</code>, and ISO-8601 strings ending in <code>Z</code> in JSON. The frontend converts to local time for display. Order placement (<code>placedAt</code>), last change (<code>updatedAt</code>) and trade execution (<code>executedAt</code>) are separate fields.</p>
-<h2>5.5 Market Data</h2>
-<p><code>MARKET_DATA_MODE</code> is <code>auto</code>, <code>live</code> or <code>simulated</code>. With a <code>FINNHUB_API_KEY</code> the service polls one symbol per tick from Finnhub; a quote that cannot be refreshed is flagged stale and is never replaced silently by simulated values. Staleness considers both the time of the last poll and the provider's own quote timestamp (15-minute threshold), so a closed market is reported as stale rather than as a fresh price. Without a key the deterministic simulation is used (sum of sines per symbol and UTC time). Every quote, <code>GET /api/market/status</code> and the UI label the source; simulated data is shown as <em>SIMULATED</em>. Prices are never hard-coded in the frontend.</p>
-<p><strong>Quote history.</strong> The service keeps a rolling <code>QuotePoint</code> series per symbol and exposes <code>history(symbol, limit)</code>. Points are bucketed at one-minute resolution: ticks inside the current minute update the last point instead of growing the series, so a 48-hour window is about 2,880 points per symbol. In simulated mode the deterministic model prefills the full window at start-up, so the price chart is useful immediately. In live mode it stores only quotes actually received. The series is written to a local JSON file (default <code>backend/data/market_history.json</code>) every <code>MARKET_HISTORY_PERSIST_MS</code> (60 seconds) and on shutdown, and is reloaded on start-up; points older than <code>MARKET_HISTORY_HOURS</code> (48) or beyond the capacity are pruned. Files written in one mode are ignored when the backend starts in the other mode, so simulated and live history are never mixed. <code>recordTrade(symbol, price, timeMs)</code> updates the current quote, appends or updates a history point and returns the updated quote; it deliberately does not invoke the quote callback, so a trade cannot recursively re-enter the market maker. The frontend fetches up to 3,000 points from <code>GET /api/market/history/:symbol?limit=</code> and merges later WebSocket ticks into it.</p>
+<h2>5.5 Market Data and Historical Replay</h2>
+<p><code>MARKET_DATA_MODE</code> is <code>auto</code>, <code>historical</code> or <code>simulated</code> (legacy <code>live</code> normalises to <code>auto</code>). In <code>auto</code> mode the backend loads one-minute CSV datasets from <code>MARKET_HISTORICAL_DIR</code> (default <code>backend/data/historical/</code>) at start-up; if at least one valid dataset loads it runs in historical mode, otherwise it falls back to the deterministic simulation. The two modes never mix: a symbol without a dataset has no data in historical mode, and simulated prices are never injected into a historical session.</p>
+<p><strong>Historical ingestion.</strong> The standalone Python utility <code>market_data_ingestion/fetch_historical_data.py</code> downloads one calendar year of one-minute bars per instrument from official providers (Binance Vision archives or Polygon aggregates), validates and sorts them, and writes <code>&lt;SYMBOL&gt;_1m.json</code> plus a <code>manifest.json</code> (provider, coverage, row counts, SHA-256). Each JSON file stores <code>symbol</code>, <code>timeframe</code>, <code>metadata</code> and a <code>data</code> array of <code>{timestamp, open, high, low, close, volume}</code> with <code>timestamp</code> in UTC epoch minutes. Credentials are read from the process environment only. The backend validates every JSON file (structure, symbol, timeframe, timestamps, OHLC relationships, manifest SHA-256 when declared) and rejects invalid datasets rather than treating them as market data.</p>
+<p><strong>Replay.</strong> <code>ReplayEngine</code> drives the virtual clock. A candle whose open time is <code>T</code> is published only at its closing time <code>T + 60000</code> (no look-ahead). A min-heap ordered by <code>(closeTime, symbol)</code> merges the per-instrument cursors. Replay states are <code>stopped</code>, <code>playing</code>, <code>paused</code> and <code>completed</code>; speeds are exactly 1, 2, 5, 10, 30 and 60. Replay does not auto-start. <code>seek</code> uses <code>dsa::lowerBound</code>. The frontend displays the virtual time, not the computer clock.</p>
+<p><strong>Quote history.</strong> The service keeps a rolling <code>QuotePoint</code> series per symbol. In simulated mode the deterministic model prefills the full window (default 48 hours, about 2,880 points) at start-up and persists it to <code>MARKET_HISTORY_FILE</code>, mode-tagged so simulated and historical history never mix. In historical mode history is derived from closed candles. <code>recordTrade(symbol, price, timeMs)</code> updates the quote's last-trade fields only and never changes the reference price, high/low/change or reference history. The frontend fetches up to 3,000 points from <code>GET /api/market/history/:symbol</code> and merges later WebSocket ticks into it; aggregated candles for charting come from <code>GET /api/market/history/:symbol?timeframe=...</code> with timeframes 1m, 5m, 15m, 30m, 1h, 4h and 1d.</p>
 <h2>5.6 WebSocket</h2>
-<p>Endpoint <code>/ws</code>. Messages: <code>{type, eventId, timestamp, data}</code>. A <code>hello</code> message on connect carries the current eventId. Event types: <code>market.price_update</code>, <code>order.update</code>, <code>trade.executed</code>, <code>orderbook.update</code>, <code>simulation.status</code>. The client ignores any event whose id is not greater than the last applied one (duplicates), re-synchronises over REST if an id is skipped, and reconnects with exponential back-off (1 to 15 seconds).</p>
+<p>Endpoint <code>/ws</code>. Messages: <code>{type, eventId, timestamp, data}</code>. A <code>hello</code> message on connect carries the current eventId, followed by an initial <code>replay.status</code>. Event types: <code>market.price_update</code>, <code>order.update</code>, <code>trade.executed</code>, <code>orderbook.update</code>, <code>simulation.status</code>, and <code>replay.started</code>, <code>replay.paused</code>, <code>replay.resumed</code>, <code>replay.stopped</code>, <code>replay.completed</code>, <code>replay.speed_changed</code>, <code>replay.position_updated</code>, <code>replay.status</code>. Historical price events carry the virtual replay timestamp; trade and order events stay wall-clock. The client ignores any event whose id is not greater than the last applied one (duplicates), re-synchronises over REST if an id is skipped, and reconnects with exponential back-off (1 to 15 seconds).</p>
 
 <h1>6. REST API</h1>
 <p>Success: <code>{success:true, message, data}</code>. Failure: <code>{success:false, error}</code> with 400 (validation), 404 (not found), 409 (conflict, e.g. cancelling a closed order), 503 (database unavailable).</p>
@@ -300,7 +309,12 @@
 <tr><td>GET / POST</td><td>/api/simulation/status, /start, /stop</td><td>Opt-in liquidity bots</td></tr>
 <tr><td>GET</td><td>/api/portfolio, /api/portfolio/positions</td><td>Executed activity per instrument (no accounts)</td></tr>
 <tr><td>GET</td><td>/api/market/status, /quotes, /instruments, /price/:symbol</td><td>Market data with source labels</td></tr>
-<tr><td>GET</td><td>/api/market/history/:symbol?limit=</td><td>Rolling quote history (48 hours at one-minute resolution), oldest first; default 300, max 3,000</td></tr>
+<tr><td>GET</td><td>/api/market/history/:symbol?limit=</td><td>Rolling quote history, oldest first; default 300, max 3,000</td></tr>
+<tr><td>GET</td><td>/api/market/history/:symbol?timeframe=&amp;from=&amp;to=&amp;limit=</td><td>Aggregated historical candles (1m, 5m, 15m, 30m, 1h, 4h, 1d), historical mode only</td></tr>
+<tr><td>GET</td><td>/api/replay/status</td><td>Replay state, virtual clock, speed, range, statistics</td></tr>
+<tr><td>POST</td><td>/api/replay/{start,pause,resume,stop,restart}</td><td>Replay control</td></tr>
+<tr><td>POST</td><td>/api/replay/speed</td><td>Set replay speed (1, 2, 5, 10, 30, 60)</td></tr>
+<tr><td>POST</td><td>/api/replay/seek</td><td>Seek to a timestamp (ms)</td></tr>
 </table>
 <p>Order JSON: <code>id, symbol, side, type, price, quantity, filled, remaining, status, avgPrice, placedAt, updatedAt</code>. Trade JSON: <code>id, symbol, price, quantity, buyerOrderId, sellerOrderId, takerSide, executedAt</code>.</p>
 
@@ -337,11 +351,12 @@
 <table>
 <tr><th>Structure / algorithm</th><th>Where</th><th>Purpose</th><th>Complexity</th></tr>
 <tr><td>Heap (priority queue)</td><td>backend <code>dsa/data-structures/heap/Heap.hpp</code>, used in <code>matching/MatchingEngine</code> (bid and ask heaps); frontend <code>dsa/data-structures/heap/Heap.js</code>, used in <code>marketSlice</code> (top gainers, losers, most active)</td><td>Best bid / best ask with price-time priority; top-5 rankings without sorting the whole list</td><td>insert and remove O(log n), peek O(1); top-5 O(n log k)</td></tr>
-<tr><td>Binary search tree</td><td>backend <code>dsa/.../bst/BinarySearchTree.hpp</code>, used in <code>orderbook/OrderBook</code>; frontend <code>dsa/.../bst/BinarySearchTree.js</code>, used in <code>orderBookSlice</code></td><td>Ordered price levels, aggregated quantity per price, and sorted bids/asks</td><td>insert/find O(log n) average, in-order traversal O(n)</td></tr>
+<tr><td>Binary search tree (unbalanced)</td><td>backend <code>dsa/.../bst/BinarySearchTree.hpp</code>, used in <code>orderbook/OrderBook</code>; frontend <code>dsa/.../bst/BinarySearchTree.js</code>, used in <code>orderBookSlice</code></td><td>Ordered price levels, aggregated quantity per price, and sorted bids/asks</td><td>average O(log n), worst-case O(n); in-order traversal O(n)</td></tr>
 <tr><td>Heap (stop orders)</td><td><code>matching/MatchingEngine</code> (<code>buyStops</code>, <code>sellStops</code>)</td><td>Next stop to trigger: lowest buy trigger / highest sell trigger</td><td>insert and remove O(log n), peek O(1) per price tick</td></tr>
 <tr><td>Queue (FIFO)</td><td>backend <code>dsa/.../queue/Queue.hpp</code>, used in MatchingEngine; frontend <code>dsa/.../queue/Queue.js</code>, used in <code>services/websocket/socket.js</code></td><td>Orders processed in arrival order; WebSocket events buffered during a REST re-sync</td><td>enqueue / dequeue amortised O(1)</td></tr>
 <tr><td>Hash table</td><td>backend <code>dsa/.../hash-table/HashTable.hpp</code>, used in MatchingEngine; frontend <code>dsa/.../hash-table/HashTable.js</code>, used in <code>alertsSlice</code> and <code>socket.js</code></td><td>Order lookup by id; price-alert lookup by symbol on every quote tick</td><td>average O(1)</td></tr>
 <tr><td>Binary search</td><td>backend <code>dsa/algorithms/searching/binarySearch.hpp</code>, used by <code>MarketDataService::hasInstrument</code>; frontend <code>dsa/algorithms/searching/binarySearch.js</code>, used by <code>selectStockBySymbol</code></td><td>Symbol validation and lookup in a sorted list</td><td>O(log n)</td></tr>
+<tr><td>lowerBound / upperBound</td><td>backend <code>dsa/algorithms/searching/lowerBound.hpp</code>, used by <code>HistoricalDataStore</code> and <code>ReplayEngine::seek</code></td><td>Historical range lookup and replay seeking</td><td>O(log n)</td></tr>
 </table>
 <p>Every custom structure is now used in a real code path on both sides: the frontend BST aggregates depth, the Queue orders WebSocket events around a REST re-sync, and the Hash Table indexes price alerts. The detailed problem statement and file map are in <code>DSA_Implementation.html</code>.</p>
 
@@ -373,7 +388,7 @@
 <p>Loading fix: the interface was tested with <code>MARKET_DATA_MODE=live</code> against a local mock of the Finnhub API (prices shown), with the provider unreachable (pages load, prices show an em dash), with the key supplied through a <code>.env</code> file (read by the backend itself), and with the backend stopped (an error panel with a Retry button appears instead of an endless spinner). The real Finnhub service was not contacted.</p>
 <p>Browser checks of the new features: stop-limit form fields, TIF hidden for stop orders, trigger column in open orders, candlestick and depth charts rendered, a price alert fired and persisted across a reload, bots counter incrementing, CSV download, no console errors.</p>
 <p>Browser checks (Playwright) drove the real interface: orders placed through the form, partial fill and trade visible in history, open orders and trade history identical after a page reload, a second page updated without reload when an order was placed through the API, no console errors on any page, and the app showed &ldquo;Backend offline&rdquo; when the backend stopped and reconnected and resumed prices after it restarted.</p>
-<p><strong>Static verification of the market-maker, DSA and 48-hour-history pass.</strong> The backend was rebuilt with <code>cmake --build backend/build -j $(nproc)</code> (&ldquo;[100%] Built target stock_simulator&rdquo;). The frontend production build passed with Vite 8.3.0: 111 modules transformed, 507.48 kB JavaScript (155.25 kB gzip), 47.77 kB CSS, built in 379 ms, with the usual notice that a chunk exceeds 500 kB. Lint reported 0 errors (exit code 0) and one pre-existing warning at <code>src/features/markets/Markets.jsx:38</code> (<code>react(set-state-in-effect)</code>). A standalone persistence test (no HTTP server and no database) constructed <code>MarketDataService</code> in simulated mode, verified 2,880 one-minute points spanning about 48 hours, stopped the service to write <code>market_history.json</code>, reloaded it in a second instance with 2,880 points, and confirmed that a synthetic file containing a stale point is pruned on load. No live server was started for this pass.</p>
+<p><strong>Static verification of the current pass.</strong> The backend was rebuilt with <code>cmake --build backend/build -j $(nproc)</code> (&ldquo;[100%] Built target stock_simulator&rdquo;). The frontend production build passed with Vite 8.3.0: 119 modules transformed, 682.44 kB JavaScript (211.81 kB gzip), 47.77 kB CSS. Lint reported 0 errors (exit code 0) and one pre-existing warning at <code>src/features/markets/Markets.jsx:38</code> (<code>react(set-state-in-effect)</code>). Fixture tests for historical data, replay engine and market history all passed; Python ingestion tests passed (47 tests). No live server was started for this pass.</p>
 
 <h1>12. Build, Run, Configure</h1>
 <pre>cp .env.example .env          # fill DB_USER / DB_PASSWORD (names only in the example)
@@ -389,7 +404,8 @@ npm run dev                   # frontend on :5173, backend on :8081 (loads .env)
   <li>The always-on market maker and the optional liquidity bots are demonstration flow, not a market model; their orders are labelled BOT.</li>
   <li>Quote history is a rolling 48-hour window persisted in a local JSON file, not in MySQL; switching between live and simulated mode starts a separate history for that mode.</li>
   <li>Price alerts live in the browser (no accounts), so they exist only on the browser that created them.</li>
-  <li>The live Finnhub path was exercised only against a local mock server, not against the real provider.</li>
+  <li>Historical replay requires a downloaded dataset; without one the backend falls back to simulated mode. The ingestion utility needs network access, but replaying already downloaded data does not.</li>
+<li>The historical candle endpoint and replay controls require historical mode; in simulated mode the frontend falls back to trade-based candles.</li>
   <li>Quote volume is the volume executed in this simulator today, not exchange volume.</li>
   <li>The line chart shows the backend's rolling 48-hour quote history (prefilled from the deterministic model in simulated mode, only received observations in live mode) and renders at most 720 points after downsampling; candles are built from trades stored in this simulator, not from exchange history.</li>
 </ul>
@@ -416,7 +432,10 @@ npm run dev                   # frontend on :5173, backend on :8081 (loads .env)
 <tr><td>backend/src/matching/MatchingEngine.cpp</td><td>Matching, journal rollback</td></tr>
 <tr><td>backend/src/routes/orders/OrderRoutes.cpp</td><td>Order and trade endpoints, transaction, event publishing</td></tr>
 <tr><td>backend/src/database/schema/Schema.cpp</td><td>Schema and safe migration</td></tr>
-<tr><td>backend/src/market/MarketData.cpp</td><td>Live and simulated quotes, 48-hour history, prefill and local persistence</td></tr>
+<tr><td>backend/src/market/MarketData.cpp</td><td>Historical/simulated quotes, quote history, persistence</td></tr>
+<tr><td>backend/src/market/HistoricalDataStore.cpp</td><td>JSON/manifest loading, validation, range queries, timeframe aggregation</td></tr>
+<tr><td>backend/src/market/ReplayEngine.cpp</td><td>Virtual clock, heap merge, seek, replay state machine</td></tr>
+<tr><td>backend/src/routes/replay/ReplayRoutes.cpp</td><td>Replay REST control surface</td></tr>
 <tr><td>backend/src/trading/TradingService.cpp</td><td>Persist-then-publish, stop activation, market maker</td></tr>
 <tr><td>backend/src/routes/market/MarketRoutes.cpp</td><td>Market data, status and history endpoints</td></tr>
 <tr><td>frontend/src/services/websocket/socket.js</td><td>WebSocket client</td></tr>
