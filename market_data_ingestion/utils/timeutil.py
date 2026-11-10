@@ -5,6 +5,7 @@ this module works in UTC and never depends on the machine timezone.
 """
 
 from datetime import date, datetime, timezone
+import calendar
 
 
 def now_ms() -> int:
@@ -36,6 +37,26 @@ def one_year_cutoff_ms(now: datetime) -> int:
         cutoff = now.replace(year=now.year - 1)
     except ValueError:
         cutoff = now.replace(year=now.year - 1, day=28)
+    return int(cutoff.timestamp() * 1000)
+
+
+def months_cutoff_ms(now: datetime, months: int) -> int:
+    """Return ``now`` minus ``months`` calendar months as epoch milliseconds.
+
+    Calendar months are used so that, for example, three months before
+    November 9 is August 9. The day is clamped to the last day of the
+    target month when ``now.day`` does not exist there (e.g. January 31
+    minus one month becomes December 31).
+    """
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    if not isinstance(months, int) or months < 1:
+        raise ValueError("months must be a positive integer")
+    total_months = now.year * 12 + (now.month - 1) - months
+    year = total_months // 12
+    month = total_months % 12 + 1
+    day = min(now.day, calendar.monthrange(year, month)[1])
+    cutoff = now.replace(year=year, month=month, day=day)
     return int(cutoff.timestamp() * 1000)
 
 

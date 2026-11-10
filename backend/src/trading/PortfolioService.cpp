@@ -1,4 +1,7 @@
 #include "trading/PortfolioService.hpp"
+#include "trading/TradingService.hpp"
+
+#include "matching/MatchingEngine.hpp"
 
 #include "util/TimeUtil.hpp"
 
@@ -18,8 +21,10 @@ std::string sqlDouble(double v) {
 }
 
 PortfolioService::PortfolioService(database::Database& db, database::OrderRepository& orders,
-                                 market::MarketDataService& marketData, FxRateService& fx)
-    : db_(db), orders_(orders), marketData_(marketData), fx_(fx) {}
+                                 database::NotificationRepository& notifications,
+                                 market::MarketDataService& marketData, FxRateService& fx,
+                                 websocket::WebSocketManager& ws)
+    : db_(db), orders_(orders), notifications_(notifications), marketData_(marketData), fx_(fx), ws_(ws) {}
 
 void PortfolioService::ensureAccount(std::string& error) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -72,17 +77,20 @@ bool PortfolioService::applyTradeTx(const orderbook::Trade& trade, std::string& 
             qty = oldQty + trade.quantity;
             avg = (oldAvg * oldQty + trade.price * trade.quantity) / qty;
         }
+        double tp = buyerOrder ? buyerOrder->takeProfit : 0.0;
+        double sl = buyerOrder ? buyerOrder->stopLoss : 0.0;
         std::ostringstream upsert;
-        upsert << "INSERT INTO holdings (account_id, symbol, quantity, avg_price, currency, updated_at) VALUES (1, "
+        upsert << "INSERT INTO holdings (account_id, symbol, quantity, avg_price, take_profit, stop_loss, currency, updated_at) VALUES (1, "
                << db_.quote(trade.symbol) << ", " << sqlDouble(qty) << ", " << sqlDouble(avg) << ", "
-               << db_.quote(instCurrency) << ", NOW(3)) "
+               << sqlDouble(tp) << ", " << sqlDouble(sl) << ", " << db_.quote(instCurrency) << ", NOW(3)) "
                << "ON DUPLICATE KEY UPDATE quantity = VALUES(quantity), avg_price = VALUES(avg_price), "
+               << "take_profit = VALUES(take_profit), stop_loss = VALUES(stop_loss), "
                << "currency = VALUES(currency), updated_at = VALUES(updated_at)";
         db_.execute(upsert.str(), error);
         if (!error.empty()) return false;
         // transaction record
-        db_.execute("INSERT INTO portfolio_transactions (account_id, symbol, side, quantity, price, realized_pnl, currency, executed_at, trade_id) VALUES (1, " +
-                    db_.quote(trade.symbol) + ", 'buy', " + sqlDouble(trade.quantity) + ", " + sqlDouble(trade.price) +
+        db_.execute("INSERT INTO portfolio_transactions (id, account_id, symbol, side, quantity, price, realized_pnl, currency, executed_at, trade_id) VALUES (" +
+                    db_.quote(trade.id + "-B") + ", 1, " + db_.quote(trade.symbol) + ", 'buy', " + sqlDouble(trade.quantity) + ", " + sqlDouble(trade.price) +
                     ", 0, " + db_.quote(instCurrency) + ", NOW(3), " + db_.quote(trade.id) + ")", error);
         if (!error.empty()) return false;
     }
@@ -113,8 +121,8 @@ bool PortfolioService::applyTradeTx(const orderbook::Trade& trade, std::string& 
                         db_.quote(trade.symbol), error);
         }
         if (!error.empty()) return false;
-        db_.execute("INSERT INTO portfolio_transactions (account_id, symbol, side, quantity, price, realized_pnl, currency, executed_at, trade_id) VALUES (1, " +
-                    db_.quote(trade.symbol) + ", 'sell', " + sqlDouble(trade.quantity) + ", " + sqlDouble(trade.price) +
+        db_.execute("INSERT INTO portfolio_transactions (id, account_id, symbol, side, quantity, price, realized_pnl, currency, executed_at, trade_id) VALUES (" +
+                    db_.quote(trade.id + "-S") + ", 1, " + db_.quote(trade.symbol) + ", 'sell', " + sqlDouble(trade.quantity) + ", " + sqlDouble(trade.price) +
                     ", " + sqlDouble(realized) + ", " + db_.quote(instCurrency) + ", NOW(3), " + db_.quote(trade.id) + ")", error);
         if (!error.empty()) return false;
     }
@@ -142,7 +150,7 @@ PortfolioSnapshot PortfolioService::snapshot(const std::string& displayCurrency,
     }
     // holdings
     std::vector<database::Row> hrows;
-    db_.query("SELECT symbol, quantity, avg_price, currency FROM holdings WHERE account_id = 1", hrows, error);
+    db_.query("SELECT symbol, quantity, avg_price, take_profit, stop_loss, currency FROM holdings WHERE account_id = 1", hrows, error);
     if (!error.empty()) return snap;
     bool fxStale = false;
     for (const auto& r : hrows) {
@@ -150,7 +158,9 @@ PortfolioSnapshot PortfolioService::snapshot(const std::string& displayCurrency,
         h.symbol = r[0];
         h.quantity = std::stod(r[1]);
         h.avgPrice = std::stod(r[2]);
-        h.currency = r[3];
+        h.takeProfit = std::stod(r[3]);
+        h.stopLoss = std::stod(r[4]);
+        h.currency = r[5];
         market::Quote q;
         if (marketData_.quote(h.symbol, q) && q.hasData) {
             h.marketPrice = q.price;
@@ -174,6 +184,63 @@ PortfolioSnapshot PortfolioService::snapshot(const std::string& displayCurrency,
 
 void PortfolioService::refresh() {
     // no-op placeholder; snapshot recomputes on demand
+}
+
+void PortfolioService::autoClose(const std::string& symbol, double price, TradingService& trading) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    std::vector<database::Row> rows;
+    std::string error;
+    db_.query("SELECT symbol, quantity, take_profit, stop_loss FROM holdings WHERE account_id = 1", rows, error);
+    if (!error.empty()) return;
+
+    // Determine if any TP/SL hit for the given symbol.
+    // collect hits
+    struct Hit { std::string symbol; double qty; std::string reason; };
+    std::vector<Hit> hits;
+    for (const auto& r : rows) {
+        std::string sym = r[0];
+        double qty = std::stod(r[1]);
+        double tp = std::stod(r[2]);
+        double sl = std::stod(r[3]);
+        if (qty <= 0) continue;
+        if (sym != symbol) continue;
+        bool hit = false;
+        std::string reason;
+        if (tp > 0 && price >= tp) { hit = true; reason = "Take Profit level reached"; }
+        if (sl > 0 && price <= sl) { hit = true; reason = "Stop Loss level reached"; }
+        if (hit) hits.push_back({sym, qty, reason});
+    }
+
+    // No leverage/margin in this simulator: only TP/SL triggers an auto-close.
+    // (Liquidating on equity <= 0 would sell every holding immediately.)
+
+    lock.unlock();
+
+    for (const auto& hit : hits) {
+        orderbook::Order order;
+        order.symbol = hit.symbol;
+        order.side = "sell";
+        order.type = "market";
+        order.timeInForce = "GTC";
+        order.quantity = static_cast<int>(hit.qty);
+        order.source = "user";
+        order.placedAtMs = util::nowMs();
+        order.updatedAtMs = order.placedAtMs;
+        matching::MatchResult result;
+        std::string err;
+        trading.place(order, price, result, err);
+        // Notify TP/SL execution.
+        const bool isTp = hit.reason.find("Take Profit") != std::string::npos;
+        trading.notify(database::Database::defaultAccountId(),
+            "trade", isTp ? "tp.triggered" : "sl.triggered",
+            isTp ? "Take Profit Executed" : "Stop Loss Executed",
+            "Your " + hit.symbol + " position has been automatically closed because the " +
+                (isTp ? "Take Profit" : "Stop Loss") + " level was reached.",
+            hit.symbol, result.trades.empty() ? "" : result.trades.front().id);
+        if (result.trades.empty()) {
+            // balance notification for the closure
+        }
+    }
 }
 
 double PortfolioService::convert(double amount, const std::string& from, const std::string& to) const {

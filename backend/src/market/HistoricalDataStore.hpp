@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -36,11 +37,11 @@ struct Candle {
     long long closeTimeMs() const { return timestampMs + kOneMinuteMs; }
 };
 
-/** One loaded CSV plus its manifest metadata. */
+/** One loaded JSON dataset plus its manifest metadata. */
 struct HistoricalDataset {
     std::string instrumentSymbol;  ///< Simulator symbol, e.g. "BTC".
     std::string datasetSymbol;     ///< Provider symbol, e.g. "BTCUSDT".
-    std::string path;              ///< CSV file that was loaded.
+    std::string path;              ///< JSON file that was loaded.
     std::string sha256;            ///< Expected manifest checksum ("" when not declared).
     long long fromMs = 0;          ///< First candle opening time.
     long long toMs = 0;            ///< Last candle opening time.
@@ -52,7 +53,7 @@ struct HistoricalDataset {
  *
  * Loading reads `manifest.json` when present to map a simulator instrument to
  * its provider dataset symbol and SHA-256 checksum, then parses and validates
- * one CSV per instrument. Invalid, missing, empty or checksum-mismatched
+ * one JSON file per instrument. Invalid, missing, empty or checksum-mismatched
  * datasets are rejected and reported; they are never treated as market data.
  */
 class HistoricalDataStore {
@@ -69,10 +70,25 @@ public:
     explicit HistoricalDataStore(std::string directory);
 
     /**
-     * Load every requested instrument that has a valid dataset.
-     * `instrumentSymbols` comes from `backend/config/instruments.csv`.
+     * Called once per requested instrument, after its dataset was accepted or
+     * rejected, so a long load can report progress instead of blocking silently.
      */
-    LoadReport load(const std::vector<std::string>& instrumentSymbols);
+    using ProgressCallback =
+        std::function<void(const std::string& symbol, std::size_t done, std::size_t total, bool loaded)>;
+
+    /**
+     * Load every requested instrument that has a valid dataset, one file at a
+     * time. `instrumentSymbols` comes from `backend/config/instruments.json`.
+     */
+    LoadReport load(const std::vector<std::string>& instrumentSymbols,
+                    const ProgressCallback& onProgress = {});
+
+    /**
+     * First timestamp (UTC ms) at which every loaded dataset has at least one
+     * closed candle, i.e. the earliest moment that shows data for all symbols.
+     * Returns 0 when nothing is loaded.
+     */
+    long long commonStartMs() const;
 
     bool hasAny() const { return !datasets_.empty(); }
     bool has(const std::string& symbol) const;

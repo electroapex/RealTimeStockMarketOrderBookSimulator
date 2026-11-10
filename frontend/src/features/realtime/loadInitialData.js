@@ -9,6 +9,7 @@ import { createAsyncThunk } from '@reduxjs/toolkit';
 import { api } from '../../services/api/client';
 import { setStocks } from '../markets/marketSlice';
 import { setMarketStatus } from '../market-data/marketDataModeSlice';
+import { fetchNotifications } from '../notifications/notificationsSlice';
 import { setOrders } from '../trading/tradingSlice';
 import { setTrades } from '../trading/tradesSlice';
 import { fetchOrderBook } from '../order-book/orderBookSlice';
@@ -16,6 +17,7 @@ import { markSynced } from './realtimeSlice';
 
 export const loadInitialData = createAsyncThunk('realtime/loadInitialData', async (_, { dispatch, getState }) => {
     const [market, orders, trades] = await Promise.all([api.getInstruments(), api.getOrders(), api.getTrades()]);
+    dispatch(fetchNotifications());
     // Tolerate a plain array of instruments as well as { status, instruments }.
     const instruments = Array.isArray(market) ? market : market?.instruments;
     if (!Array.isArray(instruments)) throw new Error('The backend returned an unexpected market-data response.');

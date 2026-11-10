@@ -34,6 +34,8 @@ crow::json::wvalue orderToJson(const orderbook::Order& o) {
     j["timeInForce"] = o.timeInForce;
     j["price"] = o.price;
     if (o.triggerPrice > 0) j["triggerPrice"] = o.triggerPrice;
+    if (o.takeProfit > 0) j["takeProfit"] = o.takeProfit;
+    if (o.stopLoss > 0) j["stopLoss"] = o.stopLoss;
     j["triggered"] = o.triggered;
     j["source"] = o.source;
     j["quantity"] = o.quantity;
@@ -99,8 +101,8 @@ crow::json::wvalue quoteToJson(const market::Quote& q, const market::Status& sta
         j["changePercent"] = q.changePercent;
         j["quoteTime"] = util::toIso8601(q.quoteTimeMs);
     }
-    // Additive fields: the reference `price` above is historical/simulated
-    // market data, while `lastTradePrice` is the latest matched order.
+    // Additive fields: the reference `price` above is historical market data,
+    // while `lastTradePrice` is the latest matched order.
     if (q.hasLastTrade) {
         j["hasLastTrade"] = true;
         j["lastTradePrice"] = q.lastTradePrice;

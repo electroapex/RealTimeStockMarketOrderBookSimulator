@@ -77,6 +77,8 @@ add_executable(stock_simulator
     src/database/schema/Schema.cpp
     src/database/repositories/order/OrderRepository.cpp
     src/database/repositories/trade/TradeRepository.cpp
+    src/database/repositories/notification/NotificationRepository.cpp
+    src/database/repositories/price_alert/PriceAlertRepository.cpp
     src/orderbook/OrderBook.cpp
     src/matching/MatchingEngine.cpp
     src/market/HistoricalDataStore.cpp
@@ -86,6 +88,7 @@ add_executable(stock_simulator
     src/trading/PortfolioService.cpp
     src/trading/FxRateService.cpp
     src/routes/portfolio/PortfolioRoutes.cpp
+    src/routes/notification/NotificationRoutes.cpp
     src/simulation/LiquidityBots.cpp
 )
 

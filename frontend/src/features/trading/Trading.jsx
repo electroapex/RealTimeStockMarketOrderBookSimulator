@@ -12,6 +12,8 @@ import { submitOrder, cancelOrderThunk, selectOpenOrders } from './tradingSlice'
 import { selectAllStocks, selectStockBySymbol, selectMarketLoaded } from '../markets/marketSlice';
 import { fetchOrderBook, selectOrderBook } from '../order-book/orderBookSlice';
 import { addNotification } from '../notifications/notificationsSlice';
+import { selectPortfolioAccount, setPortfolioAccount } from '../portfolio/portfolioAccountSlice';
+import { api } from '../../services/api/client';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -20,7 +22,6 @@ import { PriceSeriesChart } from '../../components/ui/PriceSeriesChart';
 import { CandlestickChart } from '../../components/ui/CandlestickChart';
 import { OrderBookDepth } from '../../components/ui/OrderBookDepth';
 import { OrderEntryForm } from './components/OrderEntryForm';
-import ReplayControls from '../replay/ReplayControls';
 import { OpenOrdersTable } from './components/OpenOrdersTable';
 import { formatCurrency, formatPercent } from '../../utils/format';
 
@@ -41,9 +42,14 @@ export default function Trading() {
 
     const activeStock = useAppSelector(selectStockBySymbol(selectedSymbol));
     const { asks, bids } = useAppSelector(selectOrderBook(selectedSymbol));
+    const account = useAppSelector(selectPortfolioAccount);
 
     useEffect(() => {
         dispatch(fetchOrderBook(selectedSymbol));
+    }, [dispatch, selectedSymbol]);
+
+    useEffect(() => {
+        api.getPortfolioAccount('USD').then((d) => dispatch(setPortfolioAccount(d?.data ?? d))).catch(() => {});
     }, [dispatch, selectedSymbol]);
 
     function selectSymbol(symbol) {
@@ -65,6 +71,7 @@ export default function Trading() {
             return;
         }
         const placed = result.payload;
+        api.getPortfolioAccount('USD').then((d) => dispatch(setPortfolioAccount(d?.data ?? d))).catch(() => {});
         const summary = `${order.side === 'buy' ? 'Buy' : 'Sell'} ${order.quantity} ${order.symbol}`;
         if (placed.status === 'filled') notify('success', 'Order filled', `${summary} @ avg ${formatCurrency(placed.avgPrice)}`);
         else if (placed.filled > 0) notify('info', placed.status === 'cancelled' ? 'Partially filled, remainder cancelled' : 'Partially filled', `${summary}: ${placed.filled} of ${placed.quantity} executed`);
@@ -77,18 +84,20 @@ export default function Trading() {
         const result = await dispatch(cancelOrderThunk(id));
         if (!cancelOrderThunk.fulfilled.match(result)) {
             notify('error', 'Cancel failed', result.error?.message || 'The order could not be cancelled.');
+            return;
         }
+        api.getPortfolioAccount('USD').then((d) => dispatch(setPortfolioAccount(d?.data ?? d))).catch(() => {});
     };
 
     if (!marketLoaded) {
         return (<div className="space-y-6">
-          <PageHeader title="Trading" description="Place an order against the simulated market."/>
+          <PageHeader title="Trading" description="Place an order against the historical market."/>
           <div className="flex justify-center py-16"><LoadingSpinner /></div>
         </div>);
     }
 
     return (<div className="space-y-6">
-      <PageHeader title="Trading" description="Place an order against the simulated market."/>
+      <PageHeader title="Trading" description="Place an order against the historical market."/>
 
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] px-6 py-4 shadow-[var(--shadow)]">
         <div className="flex min-w-0 items-center gap-4">
@@ -143,15 +152,60 @@ export default function Trading() {
           </Card>
         </div>
 
-        <div className="lg:col-span-4">
+        <div className="lg:col-span-4 space-y-6">
           <OrderEntryForm key={formKey} symbol={selectedSymbol} currentPrice={activeStock?.price} orderBook={{ asks, bids }} initialSide={prefillSide} initialPrice={prefillPrice} isSubmitting={isSubmitting} onSubmit={handleOrderSubmit}/>
+
+          <Card title="Balance & P&L" description="Virtual demo account">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] font-semibold text-[var(--mute)]">Cash balance</span>
+                <span className="font-mono text-[15px] font-bold tabular-nums text-[var(--ink)]">{formatCurrency(account?.cashBalance ?? 0)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] font-semibold text-[var(--mute)]">Total value</span>
+                <span className="font-mono text-[15px] font-bold tabular-nums text-[var(--ink)]">{formatCurrency(account?.totalValue ?? 0)}</span>
+              </div>
+              {(() => {
+                const h = (account?.holdings || []).find((x) => x.symbol === selectedSymbol);
+                if (!h) return <p className="text-[12px] text-[var(--mute)]">No {selectedSymbol} position.</p>;
+                const tp = Number(h.takeProfit || 0);
+                const sl = Number(h.stopLoss || 0);
+                return (
+                    <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--bg2)] p-3">
+                        <p className="text-[12px] font-semibold text-[var(--ink)]">{selectedSymbol} position</p>
+                        <div className="flex items-center justify-between text-[12px]">
+                            <span className="text-[var(--mute)]">Qty</span>
+                            <span className="font-mono tabular-nums text-[var(--ink)]">{Number(h.quantity).toLocaleString()}</span>
+                        </div>
+                        <div className="flex items-center justify-between text-[12px]">
+                            <span className="text-[var(--mute)]">Avg price</span>
+                            <span className="font-mono tabular-nums text-[var(--ink)]">{formatCurrency(h.avgPrice)}</span>
+                        </div>
+                        <div className="flex items-center justify-between text-[12px]">
+                            <span className="text-[var(--mute)]">Market price</span>
+                            <span className="font-mono tabular-nums text-[var(--ink)]">{formatCurrency(h.marketPrice)}</span>
+                        </div>
+                        <div className="flex items-center justify-between text-[12px]">
+                            <span className="text-[var(--mute)]">Take profit</span>
+                            <span className="font-mono tabular-nums text-[var(--ink)]">{tp > 0 ? formatCurrency(tp) : 'not set'}</span>
+                        </div>
+                        <div className="flex items-center justify-between text-[12px]">
+                            <span className="text-[var(--mute)]">Stop loss</span>
+                            <span className="font-mono tabular-nums text-[var(--ink)]">{sl > 0 ? formatCurrency(sl) : 'not set'}</span>
+                        </div>
+                        {tp <= 0 && sl <= 0 && (
+                            <p className="mt-1 text-[11px] font-semibold text-[var(--bad)]">⚠ No TP/SL set — your account can be whitewashed.</p>
+                        )}
+                    </div>
+                );
+              })()}
+            </div>
+          </Card>
         </div>
       </div>
 
       <Card title="Open orders" description={`${openOrders.length} working order${openOrders.length === 1 ? '' : 's'} in the simulator`} action={openOrders.length > 0 ? (<Badge variant="neutral">{openOrders.length} active</Badge>) : undefined}>
         <OpenOrdersTable orders={openOrders} onCancelOrder={handleCancelOrder}/>
       </Card>
-
-      <ReplayControls />
     </div>);
 }

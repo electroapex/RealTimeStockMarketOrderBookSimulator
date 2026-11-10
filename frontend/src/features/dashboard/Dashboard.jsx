@@ -43,7 +43,7 @@ export default function Dashboard() {
         .map((sym) => allStocks.find((s) => s.symbol === sym))
         .filter((s) => Boolean(s));
     const movers = moverTab === 'gainers' ? topGainers : topLosers;
-    const sourceLabel = activeStock?.source === 'simulated' ? 'Simulated data' : activeStock?.source === 'live' ? 'Live data' : 'No market data';
+    const sourceLabel = activeStock?.source === 'historical' ? 'Historical data' : 'No market data';
 
     if (!marketLoaded || !activeStock) {
         return (<div className="space-y-6">
@@ -54,55 +54,43 @@ export default function Dashboard() {
     return (<div className="space-y-6">
       <PageHeader title="Dashboard" description="A concise view of the market and your selected instrument."/>
 
-      <section className="rounded-2xl border border-[var(--line)] bg-[var(--card)] px-6 py-6 shadow-[var(--shadow)] sm:px-8 sm:py-8 card-accent">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
+      <section className="rounded-2xl border border-[var(--line)] bg-gradient-to-br from-[var(--card)] via-[var(--card2)] to-[var(--bg2)] px-6 py-6 shadow-[var(--shadow)] sm:px-8 sm:py-8 card-accent">
+        <div className="flex flex-wrap items-start justify-between gap-6">
+          <div className="min-w-0">
             <div className="flex items-center gap-2.5">
-              <h2 className="font-display text-[18px] font-bold tracking-tight text-[var(--ink)]">
+              <h2 className="font-display text-[22px] font-bold tracking-tight text-[var(--ink)]">
                 {activeStock.symbol}
               </h2>
-              <span className="text-[12.5px] text-[var(--mute)]">{activeStock.name}</span>
+              <span className="text-[13px] text-[var(--mute)]">{activeStock.name}</span>
             </div>
-            <div className="mt-2 flex items-baseline gap-3">
-              <span className="font-mono text-[24px] font-bold tabular-nums text-[var(--ink)]">
+            <div className="mt-3 flex items-baseline gap-3">
+              <span className="font-mono text-[34px] font-bold tabular-nums tracking-tight text-[var(--ink)]">
                 {formatCurrency(activeStock.price)}
               </span>
-              <span className={`font-mono text-[13px] font-semibold tabular-nums ${(activeStock.change ?? 0) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>
-                {activeStock.change == null ? '—' : `${activeStock.change >= 0 ? '+' : ''}${formatCurrency(activeStock.change)}`} ({formatPercent(activeStock.changePercent)})
+              <span className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-mono text-[13px] font-semibold tabular-nums ${(activeStock.change ?? 0) >= 0 ? 'bg-[color-mix(in_srgb,var(--ok)_12%,transparent)] text-[var(--ok)]' : 'bg-[color-mix(in_srgb,var(--bad)_12%,transparent)] text-[var(--bad)]'}`}>
+                {activeStock.change == null ? '—' : `${activeStock.change >= 0 ? '+' : ''}${formatCurrency(activeStock.change)}`}
+                <span className="text-[11px]">({formatPercent(activeStock.changePercent)})</span>
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg2)] px-4 py-2">
-            <span className="text-[13px] font-semibold tracking-tight text-[var(--ink)]">{sourceLabel}</span>
+            <span className="text-[12px] font-semibold tracking-tight text-[var(--ink)]">{sourceLabel}</span>
           </div>
         </div>
 
-        <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-dashed border-[var(--line)] pt-6 sm:grid-cols-4">
-          <div>
-            <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">Day open</dt>
-            <dd className="mt-0.5 font-mono text-[13px] font-medium tabular-nums text-[var(--ink-soft)]">
-              {formatCurrency(activeStock.open)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">Day high</dt>
-            <dd className="mt-0.5 font-mono text-[13px] font-medium tabular-nums text-[var(--ink-soft)]">
-              {formatCurrency(activeStock.high)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">Day low</dt>
-            <dd className="mt-0.5 font-mono text-[13px] font-medium tabular-nums text-[var(--ink-soft)]">
-              {formatCurrency(activeStock.low)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">Simulator volume</dt>
-            <dd className="mt-0.5 font-mono text-[13px] font-medium tabular-nums text-[var(--ink-soft)]">
-              {formatCompact(activeStock.volume)}
-            </dd>
-          </div>
+        <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-dashed border-[var(--line)] pt-6 sm:grid-cols-4">
+          {[
+            ['Day open', formatCurrency(activeStock.open)],
+            ['Day high', formatCurrency(activeStock.high)],
+            ['Day low', formatCurrency(activeStock.low)],
+            ['Simulator volume', formatCompact(activeStock.volume)],
+          ].map(([label, value]) => (
+            <div key={label} className="rounded-xl border border-[var(--line)] bg-[var(--bg2)] px-4 py-3">
+              <dt className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">{label}</dt>
+              <dd className="mt-1 font-mono text-[15px] font-bold tabular-nums text-[var(--ink)]">{value}</dd>
+            </div>
+          ))}
         </dl>
       </section>
 

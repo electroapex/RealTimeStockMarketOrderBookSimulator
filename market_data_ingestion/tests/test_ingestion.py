@@ -38,7 +38,7 @@ def asset(symbol="AAA", enabled=True):
 def config_for(directory, assets):
     return {
         "interval": "1m",
-        "maxHistoryYears": 1,
+        "maxHistoryMonths": 12,
         "overlapMinutes": 5,
         "outputDir": str(directory),
         "providers": {"fake": {}},
@@ -174,10 +174,10 @@ class IngestionTests(unittest.TestCase):
 
         self.assertEqual(ingest.status_report(config, [("AAA", asset())], log=lambda message: None), 0)
 
-    def test_load_config_rejects_more_than_one_year(self):
+    def test_load_config_rejects_more_than_twelve_months(self):
         raw = {
             "interval": "1m",
-            "maxHistoryYears": 2,
+            "maxHistoryMonths": 13,
             "overlapMinutes": 5,
             "outputDir": str(self.root),
             "providers": {"polygon": {}},

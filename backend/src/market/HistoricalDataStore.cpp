@@ -1,7 +1,7 @@
 /**
  * @file HistoricalDataStore.cpp
  *
- * CSV/manifest loading, validation, index lookup and timeframe aggregation.
+ * JSON/manifest loading, validation, index lookup and timeframe aggregation.
  */
 
 #include "market/HistoricalDataStore.hpp"
@@ -12,56 +12,16 @@
 #include <crow.h>
 
 #include <algorithm>
-#include <cerrno>
 #include <cctype>
-#include <cmath>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
-#include <limits>
 #include <sstream>
 
 namespace market {
 
 namespace {
-
-const char* const kHeader = "timestamp_ms,open,high,low,close,volume";
-
-std::string trim(const std::string& text) {
-    std::size_t first = text.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) return "";
-    std::size_t last = text.find_last_not_of(" \t\r\n");
-    return text.substr(first, last - first + 1);
-}
-
-std::vector<std::string> splitCsv(const std::string& line) {
-    std::vector<std::string> parts;
-    std::stringstream stream(line);
-    std::string part;
-    while (std::getline(stream, part, ',')) parts.push_back(trim(part));
-    return parts;
-}
-
-bool parseLongLong(const std::string& text, long long& value) {
-    if (text.empty()) return false;
-    errno = 0;
-    char* end = nullptr;
-    const long long parsed = std::strtoll(text.c_str(), &end, 10);
-    if (errno != 0 || end == text.c_str() || *end != '\0') return false;
-    value = parsed;
-    return true;
-}
-
-bool parseDouble(const std::string& text, double& value) {
-    if (text.empty()) return false;
-    errno = 0;
-    char* end = nullptr;
-    const double parsed = std::strtod(text.c_str(), &end);
-    if (errno != 0 || end == text.c_str() || *end != '\0' || !std::isfinite(parsed)) return false;
-    value = parsed;
-    return true;
-}
 
 bool validatePrices(const Candle& candle) {
     if (candle.open <= 0.0 || candle.high <= 0.0 || candle.low <= 0.0 || candle.close <= 0.0) return false;
@@ -234,7 +194,8 @@ bool HistoricalDataStore::loadJson(const std::string& instrumentSymbol, const Ma
     return true;
 }
 
-HistoricalDataStore::LoadReport HistoricalDataStore::load(const std::vector<std::string>& instrumentSymbols) {
+HistoricalDataStore::LoadReport HistoricalDataStore::load(const std::vector<std::string>& instrumentSymbols,
+                                                           const ProgressCallback& onProgress) {
     datasets_.clear();
     errors_.clear();
     report_ = LoadReport{};
@@ -249,6 +210,13 @@ HistoricalDataStore::LoadReport HistoricalDataStore::load(const std::vector<std:
             report_.warnings.push_back(manifestError + "; datasets are loaded by filename without checksum verification");
         }
     }
+
+    const std::size_t total = instrumentSymbols.size();
+    std::size_t done = 0;
+    auto progress = [&](const std::string& symbol, bool loaded) {
+        ++done;
+        if (onProgress) onProgress(symbol, done, total, loaded);
+    };
 
     for (const auto& instrument : instrumentSymbols) {
         ManifestEntry entry;
@@ -270,6 +238,7 @@ HistoricalDataStore::LoadReport HistoricalDataStore::load(const std::vector<std:
             const std::string message = "no historical dataset for " + instrument + " (expected " + dataset.path + ")";
             errors_.push_back(message);
             report_.errors.push_back(message);
+            progress(instrument, false);
             continue;
         }
 
@@ -286,6 +255,7 @@ HistoricalDataStore::LoadReport HistoricalDataStore::load(const std::vector<std:
                                             (actual.empty() ? std::string("<unreadable>") : actual);
                 errors_.push_back(message);
                 report_.errors.push_back(message);
+                progress(instrument, false);
                 continue;
             }
         }
@@ -295,6 +265,7 @@ HistoricalDataStore::LoadReport HistoricalDataStore::load(const std::vector<std:
         if (!loadJson(instrument, entry, dataset, error, duplicates)) {
             errors_.push_back(error);
             report_.errors.push_back(error);
+            progress(instrument, false);
             continue;
         }
 
@@ -302,9 +273,20 @@ HistoricalDataStore::LoadReport HistoricalDataStore::load(const std::vector<std:
         report_.duplicatesRemoved += duplicates;
         ++report_.datasetsLoaded;
         datasets_[instrument] = std::move(dataset);
+        progress(instrument, true);
     }
 
     return report_;
+}
+
+long long HistoricalDataStore::commonStartMs() const {
+    long long start = 0;
+    for (const auto& entry : datasets_) {
+        if (entry.second.candles.empty()) continue;
+        const long long firstClose = entry.second.candles.front().closeTimeMs();
+        if (firstClose > start) start = firstClose;
+    }
+    return start;
 }
 
 std::size_t HistoricalDataStore::lowerBound(const std::string& symbol, long long timestampMs) const {

@@ -24,7 +24,6 @@ import Positions from '../features/portfolio/Positions';
 import Notifications from '../features/notifications/Notifications';
 import Settings from '../features/settings/Settings';
 import InstrumentDetails from '../features/instrument-details/InstrumentDetails';
-import Simulation from '../features/simulation/Simulation';
 import MarketActivity from '../features/market-activity/MarketActivity';
 import PricesPortfolio from '../features/prices-portfolio/PricesPortfolio';
 export default function App() {
@@ -39,7 +38,6 @@ export default function App() {
             <Route path="order-book" element={<OrderBook />}/>
             <Route path="watchlist" element={<Watchlist />}/>
             <Route path="instrument/:symbol" element={<InstrumentDetails />}/>
-            <Route path="simulation" element={<Simulation />}/>
             <Route path="activity" element={<MarketActivity />}/>
 
             <Route path="trading" element={<Trading />}/>

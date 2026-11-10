@@ -9,6 +9,7 @@
 #include "database/schema/Schema.hpp"
 #include "routes/health/HealthRoutes.hpp"
 #include "routes/market/MarketRoutes.hpp"
+#include "routes/notification/NotificationRoutes.hpp"
 #include "routes/orders/OrderRoutes.hpp"
 #include "routes/portfolio/PortfolioRoutes.hpp"
 #include "routes/replay/ReplayRoutes.hpp"
@@ -18,6 +19,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 #ifndef STOCKSIM_INSTRUMENTS_FILE
@@ -45,10 +47,12 @@ Application::Application(const config::Config& cfg)
       dbConfig_(database::loadDatabaseConfig()),
       orderRepo_(db_),
       tradeRepo_(db_),
-      marketData_(loadInstrumentsOrThrow(), market::loadMarketConfig()),
+      notificationRepo_(db_),
+      priceAlertRepo_(db_),
+      marketData_(loadInstrumentsOrThrow(), market::loadMarketConfig(true)),
       fxService_(db_),
-      portfolio_(db_, orderRepo_, marketData_, fxService_),
-      trading_(engine_, db_, orderRepo_, tradeRepo_, wsManager_, marketData_, portfolio_),
+      portfolio_(db_, orderRepo_, notificationRepo_, marketData_, fxService_, wsManager_),
+      trading_(engine_, db_, orderRepo_, tradeRepo_, notificationRepo_, wsManager_, marketData_, portfolio_),
       bots_(trading_, marketData_, wsManager_) {}
 
 bool Application::recoverState(std::string& error) {
@@ -122,8 +126,7 @@ bool Application::run() {
         });
 
     marketData_.setQuoteCallback([this](const market::Quote& quote, const market::Status& current) {
-        // Historical price events carry the virtual replay timestamp; simulated
-        // events use the normal wall-clock envelope.
+        // Historical price events carry the virtual replay timestamp.
         const long long timestampMs = marketData_.historicalMode() ? quote.quoteTimeMs : 0;
         wsManager_.broadcastAt("market.price_update", timestampMs,
                                serialization::quoteToJson(quote, current));
@@ -132,6 +135,26 @@ bool Application::run() {
             // execute, then let the new price reach any waiting stop orders.
             trading_.ensureLiquidity(quote.symbol, quote.price);
             trading_.onPrice(quote.symbol, quote.price);
+
+            // Price alerts.
+            std::vector<database::PriceAlert> alerts;
+            std::string aerr;
+            if (priceAlertRepo_.findAll(database::Database::defaultAccountId(), alerts, aerr)) {
+                for (auto& a : alerts) {
+                    if (a.symbol != quote.symbol) continue;
+                    bool hit = (a.direction == "above" && quote.price >= a.targetPrice) ||
+                               (a.direction == "below" && quote.price <= a.targetPrice);
+                    if (hit && !a.triggered) {
+                        priceAlertRepo_.updateTriggered(a.id, true, aerr);
+                        std::ostringstream msg;
+                        msg << a.symbol << " reached " << a.targetPrice << " (" << a.direction << ").";
+                        trading_.notify(database::Database::defaultAccountId(), "watchlist", "price.alert",
+                                       "Price Alert Triggered", msg.str(), a.symbol, "");
+                    } else if (!hit && a.triggered) {
+                        priceAlertRepo_.updateTriggered(a.id, false, aerr);
+                    }
+                }
+            }
         }
     });
     fxService_.start();
@@ -152,6 +175,7 @@ void Application::registerRoutes() {
     routes::MarketRoutes::registerRoutes(app_, marketData_, tradeRepo_);
     routes::ReplayRoutes::registerRoutes(app_, marketData_);
     routes::PortfolioRoutes::registerRoutes(app_, portfolio_, fxService_, marketData_);
+    routes::NotificationRoutes::registerRoutes(app_, db_, notificationRepo_, priceAlertRepo_, wsManager_);
     websocket::WebSocketRoutes::registerRoutes(app_, wsManager_, [this]() {
         return serialization::replayStatusToJson(marketData_.replayStatus());
     });

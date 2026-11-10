@@ -1,9 +1,12 @@
 #include "trading/TradingService.hpp"
 
+#include "util/TimeUtil.hpp"
+
 #include "serialization/Json.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 
 namespace trading {
 
@@ -45,7 +48,7 @@ void TradingService::publish(const matching::MatchResult& result) {
     for (const auto& order : result.changed) ws_.broadcast("order.update", serialization::orderToJson(order));
     ws_.broadcast("orderbook.update", serialization::bookToJson(engine_.snapshot(result.order.symbol)));
     // Executed trades update lastTradePrice only; the reference price remains
-    // owned by the historical/simulated market-data source. The price event
+    // owned by the historical market-data source. The price event
     // uses virtual time during replay, while trade.executed keeps wall clock.
     for (const auto& trade : result.trades) {
         market::Quote updated = marketData_.recordTrade(trade.symbol, trade.price, trade.executedAtMs);
@@ -83,11 +86,53 @@ void TradingService::publish(const matching::MatchResult& result) {
 
 matching::Outcome TradingService::place(const orderbook::Order& order, double currentPrice,
                                         matching::MatchResult& result, std::string& error) {
+    // Capture previous cash for balance notification.
+    std::string err;
+    auto beforeSnap = portfolio_.snapshot("USD", err);
+    double prevCash = beforeSnap.cashBalance;
+    (void)err;
+
     auto outcome = engine_.submitOrder(order, [this](const matching::MatchResult& r, std::string& e) {
         return persist(r, e);
     }, result, error);
-    if (outcome != matching::Outcome::Ok) return outcome;
+    if (outcome != matching::Outcome::Ok) {
+        notify(database::Database::defaultAccountId(), "trade", "order.rejected",
+               "Order Rejected", "Your " + order.side + " order for " + order.symbol +
+                   " was rejected: " + error, order.symbol, "");
+        return outcome;
+    }
     publish(result);
+
+    // Order placed successfully.
+    notify(database::Database::defaultAccountId(), "trade", "order.placed",
+           "Order Placed", "Your " + order.side + " " + order.type + " order for " + order.symbol +
+               " has been placed.", order.symbol, result.order.id);
+
+    // Trade executed notifications + balance change.
+    auto afterSnap = portfolio_.snapshot("USD", err);
+    double currCash = afterSnap.cashBalance;
+    for (const auto& trade : result.trades) {
+        const bool isBuy = trade.takerSide == "buy";
+        notify(database::Database::defaultAccountId(), "trade",
+               isBuy ? "trade.executed.buy" : "trade.executed.sell",
+               isBuy ? "Buy Order Executed" : "Sell Order Executed",
+               "Your " + std::string(isBuy ? "BUY" : "SELL") + " order for " + trade.symbol +
+                   " has been executed at " + std::to_string(trade.price) + ".",
+               trade.symbol, trade.id);
+    }
+    if (!result.trades.empty()) {
+        double change = currCash - prevCash;
+        std::string reason = result.trades.front().takerSide == "buy" ? "BUY trade execution" : "SELL trade execution";
+        std::ostringstream msg;
+        msg << "Your account balance has been updated.\n"
+            << "Previous Balance: " << prevCash << "\n"
+            << "Current Balance: " << currCash << "\n"
+            << "Change: " << (change >= 0 ? "+" : "") << change << "\n"
+            << "Reason: " << reason;
+        notify(database::Database::defaultAccountId(), "account", "balance.updated",
+               "Account Balance Updated", msg.str(), result.trades.front().symbol, result.trades.front().id);
+    }
+
     // A trade is itself a price move, so it can reach a waiting stop order.
     double stopPrice = currentPrice;
     if (!result.trades.empty()) stopPrice = result.trades.back().price;
@@ -175,7 +220,11 @@ matching::Outcome TradingService::cancel(const std::string& id, matching::MatchR
     auto outcome = engine_.cancelOrder(id, [this](const matching::MatchResult& r, std::string& e) {
         return persist(r, e);
     }, result, error);
-    if (outcome == matching::Outcome::Ok) publish(result);
+    if (outcome == matching::Outcome::Ok) {
+        publish(result);
+        notify(database::Database::defaultAccountId(), "trade", "order.cancelled",
+               "Order Cancelled", "Your order " + id + " has been cancelled.", result.order.symbol, "");
+    }
     return outcome;
 }
 
@@ -191,7 +240,48 @@ int TradingService::onPrice(const std::string& symbol, double price) {
         publish(result);
         ++activated;
     }
+    portfolio_.autoClose(symbol, price, *this);
     return activated;
 }
+
+
+
+void TradingService::notify(int accountId, const std::string& category, const std::string& eventType,
+                            const std::string& title, const std::string& message,
+                            const std::string& symbol, const std::string& tradeId) {
+    // Dedup: skip if an identical event was recorded very recently.
+    std::string error;
+    if (notifications_.existsDuplicate(accountId, eventType, tradeId, 3000, error)) return;
+    // Generate id
+    long long num = 0;
+    if (!notifications_.maxIdNumber(num, error)) return;
+    ++num;
+    database::Notification n;
+    n.id = "NTF-" + std::to_string(num);
+    n.accountId = accountId;
+    n.title = title;
+    n.message = message;
+    n.category = category;
+    n.eventType = eventType;
+    n.relatedSymbol = symbol;
+    n.relatedTradeId = tradeId;
+    n.isRead = false;
+    n.createdAtMs = util::nowMs();
+    if (!notifications_.save(n, error)) return;
+    // Broadcast via WebSocket
+    crow::json::wvalue data;
+    data["id"] = n.id;
+    data["title"] = n.title;
+    data["message"] = n.message;
+    data["category"] = n.category;
+    data["eventType"] = n.eventType;
+    data["relatedSymbol"] = n.relatedSymbol;
+    data["relatedTradeId"] = n.relatedTradeId;
+    data["isRead"] = n.isRead;
+    data["createdAt"] = util::toIso8601(n.createdAtMs);
+    data["createdAtMs"] = n.createdAtMs;
+    ws_.broadcast("notification.created", std::move(data));
+}
+
 
 }  // namespace trading

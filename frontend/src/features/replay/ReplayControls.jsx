@@ -36,7 +36,7 @@ export default function ReplayControls() {
     if (!status) {
         return (
             <Card title="Historical replay" description="Replay controls">
-                <p className="text-[13px] text-[var(--mute)]">Replay status unavailable (simulated mode or backend offline).</p>
+                <p className="text-[13px] text-[var(--mute)]">Replay status unavailable (no dataset loaded or backend offline).</p>
             </Card>
         );
     }

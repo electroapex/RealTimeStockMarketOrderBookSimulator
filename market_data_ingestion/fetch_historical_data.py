@@ -43,13 +43,13 @@ def load_config(path: Path) -> dict:
     except json.JSONDecodeError as error:
         raise ValueError(f"invalid JSON in {path}: {error}") from error
 
-    for key in ("interval", "maxHistoryYears", "overlapMinutes", "outputDir", "providers", "assets"):
+    for key in ("interval", "maxHistoryMonths", "overlapMinutes", "outputDir", "providers", "assets"):
         if key not in config:
             raise ValueError(f"config is missing '{key}'")
     if config["interval"] != "1m":
         raise ValueError("only the 1m interval is supported")
-    if int(config["maxHistoryYears"]) > 1:
-        raise ValueError("maxHistoryYears cannot exceed 1; the window is capped at one calendar year")
+    if not (1 <= int(config["maxHistoryMonths"]) <= 12):
+        raise ValueError("maxHistoryMonths must be between 1 and 12")
     if int(config["overlapMinutes"]) < 0:
         raise ValueError("overlapMinutes must be zero or positive")
 
@@ -122,7 +122,7 @@ def run_ingestion(
         log(f"FATAL: {error}")
         return {"succeeded": 0, "skipped": 0, "failed": len(selected)}
 
-    cutoff_ms = timeutil.one_year_cutoff_ms(timeutil.ms_to_datetime(now_ms))
+    cutoff_ms = timeutil.months_cutoff_ms(timeutil.ms_to_datetime(now_ms), int(config["maxHistoryMonths"]))
     overlap_ms = int(config["overlapMinutes"]) * 60_000
     summary = {"succeeded": 0, "skipped": 0, "failed": 0}
 

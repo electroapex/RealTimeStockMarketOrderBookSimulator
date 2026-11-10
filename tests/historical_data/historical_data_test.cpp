@@ -1,4 +1,4 @@
-// Test suite: HistoricalDataStore (CSV/manifest validation, ordering, ranges,
+// Test suite: HistoricalDataStore (JSON/manifest validation, ordering, ranges,
 // timeframe aggregation, checksums and lower-bound lookup).
 //
 // Local fixtures only: no network, no server, no real dataset.
@@ -77,13 +77,13 @@ int main() {
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root);
 
-    // ============ Test 1: valid CSV without a manifest ============
+    // ============ Test 1: valid JSON without a manifest ============
     {
         const std::string dir = root + "/no_manifest";
         writeFile(dir + "/BTC_1m.json", json(kBase, 3));
         market::HistoricalDataStore store(dir);
         auto report = store.load({"BTC"});
-        CHECK(report.datasetsLoaded == 1, "loads a valid CSV without a manifest");
+        CHECK(report.datasetsLoaded == 1, "loads a valid JSON without a manifest");
         CHECK(report.rowsLoaded == 3, "counts three rows");
         CHECK(!report.warnings.empty(), "missing manifest is reported as a warning");
         const market::HistoricalDataset* data = store.dataset("BTC");
@@ -122,7 +122,7 @@ int main() {
               "checksum error is reported");
     }
 
-    // ============ Test 4: missing CSV is reported ============
+    // ============ Test 4: missing JSON is reported ============
     {
         const std::string dir = root + "/missing";
         std::filesystem::create_directories(dir);
@@ -131,9 +131,9 @@ int main() {
                       manifestEntry("ETHUSDT", "ETH", "", 1) + "}}");
         market::HistoricalDataStore store(dir);
         auto report = store.load({"ETH"});
-        CHECK(report.datasetsLoaded == 0, "missing CSV rejects the dataset");
+        CHECK(report.datasetsLoaded == 0, "missing JSON rejects the dataset");
         CHECK(!report.errors.empty() && report.errors.front().find("no historical dataset") != std::string::npos,
-              "missing CSV is reported clearly");
+              "missing JSON is reported clearly");
     }
 
     // ============ Test 5: invalid header ============

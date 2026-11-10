@@ -17,7 +17,7 @@ namespace {
 const char* kColumns =
     "id, symbol, side, type, price, quantity, filled, executed_value, status, seq, "
     "DATE_FORMAT(placed_at, '%Y-%m-%d %H:%i:%s.%f'), DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s.%f'), "
-    "time_in_force, trigger_price, triggered, source";
+    "time_in_force, trigger_price, triggered, source, take_profit, stop_loss";
 
 std::string decimal(double value) {
     char buffer[40];
@@ -43,6 +43,8 @@ orderbook::Order toOrder(const Row& r) {
     o.triggerPrice = std::stod(r[13]);
     o.triggered = r[14] == "1";
     o.source = r[15];
+    o.takeProfit = std::stod(r[16]);
+    o.stopLoss = std::stod(r[17]);
     return o;
 }
 
@@ -54,15 +56,17 @@ bool OrderRepository::save(const orderbook::Order& o, std::string& error) {
     // (and `triggered`, which flips once when a stop order activates).
     std::string sql =
         "INSERT INTO orders (id, symbol, side, type, price, quantity, filled, executed_value, "
-        "status, seq, placed_at, updated_at, time_in_force, trigger_price, triggered, source) VALUES (" +
+        "status, seq, placed_at, updated_at, time_in_force, trigger_price, triggered, source, take_profit, stop_loss) VALUES (" +
         db_.quote(o.id) + ", " + db_.quote(o.symbol) + ", " + db_.quote(o.side) + ", " +
         db_.quote(o.type) + ", " + decimal(o.price) + ", " + std::to_string(o.quantity) + ", " +
         std::to_string(o.filled) + ", " + decimal(o.executedValue) + ", " + db_.quote(o.status) + ", " +
         std::to_string(o.sequence) + ", " + db_.quote(util::toSqlDateTime(o.placedAtMs)) + ", " +
         db_.quote(util::toSqlDateTime(o.updatedAtMs)) + ", " + db_.quote(o.timeInForce) + ", " +
-        decimal(o.triggerPrice) + ", " + (o.triggered ? "1" : "0") + ", " + db_.quote(o.source) + ") "
+        decimal(o.triggerPrice) + ", " + (o.triggered ? "1" : "0") + ", " + db_.quote(o.source) + ", " +
+        decimal(o.takeProfit) + ", " + decimal(o.stopLoss) + ") "
         "ON DUPLICATE KEY UPDATE filled = VALUES(filled), executed_value = VALUES(executed_value), "
-        "status = VALUES(status), updated_at = VALUES(updated_at), triggered = VALUES(triggered)";
+        "status = VALUES(status), updated_at = VALUES(updated_at), triggered = VALUES(triggered), "
+        "take_profit = VALUES(take_profit), stop_loss = VALUES(stop_loss)";
     return db_.execute(sql, error);
 }
 

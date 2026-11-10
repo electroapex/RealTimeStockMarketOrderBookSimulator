@@ -1,7 +1,8 @@
 /**
  * @file MarketData.cpp
  *
- * Historical replay and deterministic-simulation market data.
+ * Historical replay market data. Datasets are parsed from the JSON files
+ * written by market_data_ingestion; no prices are simulated at runtime.
  */
 
 #include "market/MarketData.hpp"
@@ -16,8 +17,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 
 #ifdef STOCKSIM_HISTORICAL_DIR
@@ -40,16 +41,6 @@ const std::size_t kHistoryBufferPoints = 60;
 
 double roundCents(double value) { return std::round(value * 100.0) / 100.0; }
 
-/** FNV-1a hash: a stable per-symbol seed for the simulation phases. */
-unsigned int hashSymbol(const std::string& text) {
-    unsigned int hash = 2166136261u;
-    for (unsigned char c : text) {
-        hash ^= c;
-        hash *= 16777619u;
-    }
-    return hash;
-}
-
 std::string envOr(const char* name, const std::string& fallback) {
     const char* value = std::getenv(name);
     return (value != nullptr && value[0] != '\0') ? std::string(value) : fallback;
@@ -59,14 +50,6 @@ std::string lower(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return text;
-}
-
-std::vector<std::string> splitCsv(const std::string& line) {
-    std::vector<std::string> parts;
-    std::stringstream stream(line);
-    std::string part;
-    while (std::getline(stream, part, ',')) parts.push_back(part);
-    return parts;
 }
 
 std::string errorSummary(const std::vector<std::string>& errors) {
@@ -82,26 +65,23 @@ std::string errorSummary(const std::vector<std::string>& errors) {
 
 }  // namespace
 
-MarketConfig loadMarketConfig() {
+MarketConfig loadMarketConfig(bool deferLoad) {
     MarketConfig config;
+    config.deferLoad = deferLoad;
     config.mode = lower(envOr("MARKET_DATA_MODE", "auto"));
     config.historicalDir = envOr("MARKET_HISTORICAL_DIR", kDefaultHistoricalDir);
-    config.pollIntervalMs = std::atoi(envOr("MARKET_POLL_INTERVAL_MS", "1200").c_str());
-    if (config.pollIntervalMs < 500) config.pollIntervalMs = 500;
     config.replayIntervalMs = std::atoi(envOr("REPLAY_INTERVAL_MS", "200").c_str());
     if (config.replayIntervalMs < 50) config.replayIntervalMs = 50;
     if (config.replayIntervalMs > 5000) config.replayIntervalMs = 5000;
-    config.defaultReplaySpeed = std::atoi(envOr("REPLAY_DEFAULT_SPEED", "1").c_str());
+    config.defaultReplaySpeed = std::atoi(envOr("REPLAY_DEFAULT_SPEED", "60").c_str());
     if (!ReplayEngine::supportedSpeed(config.defaultReplaySpeed)) config.defaultReplaySpeed = 1;
+    config.replayAutoStart = envOr("REPLAY_AUTOSTART", "1") != "0";
     config.maxCandleResponse = std::atoi(envOr("MAX_CANDLE_RESPONSE", "5000").c_str());
     if (config.maxCandleResponse < 1) config.maxCandleResponse = 5000;
     if (config.maxCandleResponse > 20000) config.maxCandleResponse = 20000;
     config.historyHours = std::atoll(envOr("MARKET_HISTORY_HOURS", "48").c_str());
     if (config.historyHours < 1) config.historyHours = 1;
     if (config.historyHours > 168) config.historyHours = 168;
-    config.historyFile = envOr("MARKET_HISTORY_FILE", config.historyFile);
-    config.historyPersistMs = std::atoi(envOr("MARKET_HISTORY_PERSIST_MS", "60000").c_str());
-    if (config.historyPersistMs < 5000) config.historyPersistMs = 5000;
     return config;
 }
 
@@ -128,7 +108,7 @@ bool loadInstruments(const std::string& path, std::vector<Instrument>& result, s
             error = "invalid instrument entry in: " + path;
             return false;
         }
-        if (!item.has("symbol") || !item.has("name") || !item.has("sector") || !item.has("referencePrice")) {
+        if (!item.has("symbol") || !item.has("name") || !item.has("sector")) {
             error = "missing instrument field in: " + path;
             return false;
         }
@@ -136,11 +116,6 @@ bool loadInstruments(const std::string& path, std::vector<Instrument>& result, s
         instrument.symbol = item["symbol"].s();
         instrument.name = item["name"].s();
         instrument.sector = item["sector"].s();
-        if (item["referencePrice"].t() != crow::json::type::Number) {
-            error = "invalid referencePrice in: " + path;
-            return false;
-        }
-        instrument.referencePrice = item["referencePrice"].d();
         if (item.has("currency") && item["currency"].t() == crow::json::type::String) {
             instrument.currency = item["currency"].s();
         }
@@ -174,67 +149,82 @@ MarketDataService::MarketDataService(std::vector<Instrument> instruments, Market
         note_ = "MARKET_DATA_MODE=live is obsolete (Finnhub has been removed); using auto. ";
         requested = "auto";
     }
-    if (requested != "auto" && requested != "historical" && requested != "simulated") {
+    if (requested == "simulated") {
+        note_ += "MARKET_DATA_MODE=simulated is disabled (simulated prices are never generated); using auto. ";
+        requested = "auto";
+    }
+    if (requested != "auto" && requested != "historical") {
         note_ += "Unknown MARKET_DATA_MODE='" + config_.mode + "'; using auto. ";
         requested = "auto";
     }
+    requestedMode_ = requested;
 
-    if (requested != "simulated") {
-        std::vector<std::string> symbols;
-        symbols.reserve(instruments_.size());
-        for (const auto& instrument : instruments_) symbols.push_back(instrument.symbol);
-
-        const HistoricalDataStore::LoadReport report = historicalStore_.load(symbols);
-        if (historicalStore_.hasAny()) {
-            historical_ = true;
-            replay_.attach(historicalStore_);
-            replay_.setCandleCallback(
-                [this](const std::string& symbol, const Candle& candle) { onReplayCandle(symbol, candle); });
-            if (!ReplayEngine::supportedSpeed(config_.defaultReplaySpeed)) config_.defaultReplaySpeed = 1;
-            replay_.setSpeed(config_.defaultReplaySpeed);
-            note_ += "Loaded " + std::to_string(report.datasetsLoaded) + " historical dataset(s) from " +
-                     config_.historicalDir + ".";
-            if (!report.errors.empty()) {
-                note_ += " " + std::to_string(report.errors.size()) +
-                         " instrument(s) have no usable dataset and will stay without historical data.";
-            }
-        } else {
-            historical_ = false;
-            note_ += requested == "historical"
-                         ? "MARKET_DATA_MODE=historical but no valid historical dataset loaded; using deterministic simulation. "
-                         : "No valid historical dataset loaded; using deterministic simulation. ";
-            note_ += errorSummary(report.errors);
-        }
+    if (config_.deferLoad) {
+        // The HTTP server must accept requests immediately, so the datasets
+        // are parsed by the market-data thread started in start().
+        loading_ = true;
     } else {
-        historical_ = false;
-        note_ += "MARKET_DATA_MODE=simulated: deterministic simulation only.";
+        loadHistoricalDatasets();
+    }
+}
+
+void MarketDataService::loadHistoricalDatasets() {
+    std::vector<std::string> symbols;
+    symbols.reserve(instruments_.size());
+    for (const auto& instrument : instruments_) symbols.push_back(instrument.symbol);
+
+    const HistoricalDataStore::LoadReport report = historicalStore_.load(
+        symbols, [this](const std::string& symbol, std::size_t done, std::size_t total, bool loaded) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            loadingProgress_ = "Loading dataset " + symbol + " (" + std::to_string(done) + "/" +
+                               std::to_string(total) + (loaded ? ")" : ", no usable dataset)");
+        });
+    if (historicalStore_.hasAny()) {
+        replay_.attach(historicalStore_);
+        replay_.setCandleCallback(
+            [this](const std::string& symbol, const Candle& candle) { onReplayCandle(symbol, candle); });
+        if (!ReplayEngine::supportedSpeed(config_.defaultReplaySpeed)) config_.defaultReplaySpeed = 1;
+        replay_.setSpeed(config_.defaultReplaySpeed);
+
+        std::cout << "Market data: loaded " << report.datasetsLoaded << " historical dataset(s) from "
+                  << config_.historicalDir << " (" << report.rowsLoaded << " candles)." << std::endl;
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        note_ += "Loaded " + std::to_string(report.datasetsLoaded) + " historical dataset(s) from " +
+                 config_.historicalDir + ".";
+        if (!report.errors.empty()) {
+            note_ += " " + std::to_string(report.errors.size()) +
+                     " instrument(s) have no usable dataset and will stay without historical data.";
+        }
+        loadingProgress_.clear();
+        loading_ = false;
+        historical_ = true;
+        return;
     }
 
-    if (!historical_) {
-        // Load the local rolling window first; simulated mode can reconstruct
-        // missing minutes because its price is a pure function of time.
-        loadHistory();
-        const long long now = util::nowMs();
-        const long long windowMs = config_.historyHours * 60LL * 60 * 1000;
-        const long long cutoff = now - windowMs;
-        for (const auto& instrument : instruments_) {
-            auto& points = history_[instrument.symbol];
-            long long start = points.empty() ? cutoff : points.back().timeMs + kMinuteMs;
-            if (start < cutoff) start = cutoff;
-            start -= start % kMinuteMs;
-            if (!points.empty()) {
-                const long long lastBucket = points.back().timeMs - points.back().timeMs % kMinuteMs;
-                if (start <= lastBucket) start = lastBucket + kMinuteMs;
-            }
-            for (long long timeMs = start; timeMs <= now; timeMs += kMinuteMs) {
-                points.push_back({timeMs, simulatedPrice(instrument, timeMs)});
-            }
-            while (!points.empty() && points.front().timeMs < cutoff) points.pop_front();
-            while (points.size() > historyCapacity()) points.pop_front();
-        }
-        historyDirty_ = true;
-    }
-    lastPersistMs_ = util::nowMs();
+    std::lock_guard<std::mutex> lock(mutex_);
+    note_ += requestedMode_ == "historical"
+                 ? "MARKET_DATA_MODE=historical but no valid historical dataset loaded. "
+                 : "No valid historical dataset loaded. ";
+    note_ += errorSummary(report.errors);
+    note_ += " Run market_data_ingestion to generate datasets; simulated data is disabled.";
+    loadingProgress_.clear();
+    loading_ = false;
+    historical_ = false;
+}
+
+void MarketDataService::autoStartReplay() {
+    if (!config_.replayAutoStart) return;
+    if (!startReplay().ok) return;
+
+    // Skip the part of the timeline where only some instruments have candles
+    // yet (crypto trades while the equity datasets start later in the day).
+    const long long common = historicalStore_.commonStartMs();
+    const long long virtualMs = replay_.virtualTimeMs();
+    if (common > 0 && common != virtualMs) seekReplay(common);
+
+    std::cout << "Replay auto-started at " << util::toIso8601(replay_.virtualTimeMs()) << " at "
+              << replay_.status().speed << "x (REPLAY_AUTOSTART=0 disables this)." << std::endl;
 }
 
 bool MarketDataService::hasInstrument(const std::string& symbol) const {
@@ -267,7 +257,6 @@ void MarketDataService::stop() {
     running_ = false;
     wake_.notify_all();
     if (thread_.joinable()) thread_.join();
-    persistHistory();
 }
 
 std::vector<Quote> MarketDataService::quotes() const {
@@ -308,88 +297,6 @@ std::vector<QuotePoint> MarketDataService::history(const std::string& symbol, st
     return result;
 }
 
-void MarketDataService::loadHistory() {
-    if (historical_ || config_.historyFile.empty()) return;
-    std::ifstream file(config_.historyFile);
-    if (!file) return;
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    auto json = crow::json::load(buffer.str());
-    if (!json || !json.has("symbols")) return;
-
-    const std::string mode = "simulated";
-    if (json.has("mode") && json["mode"].s() != mode) return;
-
-    const long long cutoff = util::nowMs() - config_.historyHours * 60LL * 60 * 1000;
-    for (const auto& instrument : instruments_) {
-        if (!json["symbols"].has(instrument.symbol)) continue;
-        std::vector<QuotePoint> loaded;
-        for (const auto& item : json["symbols"][instrument.symbol]) {
-            if (!item.has("timeMs") || !item.has("price")) continue;
-            const long long timeMs = static_cast<long long>(item["timeMs"].d());
-            const double price = item["price"].d();
-            if (timeMs < cutoff || price <= 0.0) continue;
-            loaded.push_back({timeMs, price});
-        }
-        std::sort(loaded.begin(), loaded.end(), [](const QuotePoint& a, const QuotePoint& b) {
-            return a.timeMs < b.timeMs;
-        });
-        auto& points = history_[instrument.symbol];
-        for (const auto& point : loaded) {
-            const long long bucket = point.timeMs - point.timeMs % kMinuteMs;
-            if (!points.empty() && points.back().timeMs == bucket) {
-                points.back().price = point.price;
-            } else if (points.empty() || bucket > points.back().timeMs) {
-                points.push_back({bucket, point.price});
-            }
-        }
-        while (points.size() > historyCapacity()) points.pop_front();
-    }
-    historyDirty_ = false;
-}
-
-void MarketDataService::persistHistory() {
-    if (historical_ || config_.historyFile.empty()) return;
-    std::map<std::string, std::deque<QuotePoint>> snapshot;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!historyDirty_) return;  // nothing new to persist
-        snapshot = history_;
-        historyDirty_ = false;
-    }
-
-    crow::json::wvalue root;
-    root["version"] = 1;
-    root["mode"] = "simulated";  // tag so mixed modes are never loaded
-    root["savedAtMs"] = util::nowMs();
-
-    for (const auto& entry : snapshot) {
-        crow::json::wvalue::list list;
-        for (const auto& point : entry.second) {
-            crow::json::wvalue item;
-            item["timeMs"] = point.timeMs;
-            item["price"] = point.price;
-            list.push_back(std::move(item));
-        }
-        root["symbols"][entry.first] = crow::json::wvalue(std::move(list));
-    }
-
-    std::error_code error;
-    const std::filesystem::path path(config_.historyFile);
-    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), error);
-    const std::string temp = config_.historyFile + ".tmp";
-    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-    if (!out) return;  // could not open temp file
-    out << root.dump();
-    out.close();
-    if (!out) return;  // write failed
-    std::filesystem::rename(temp, path, error);
-    if (error) {  // rename failed – clean up and retry next cycle
-        std::filesystem::remove(path, error);
-        std::filesystem::rename(temp, path, error);
-    }
-}
-
 void MarketDataService::appendHistoryLocked(const std::string& symbol, double price, long long timeMs) {
     if (price <= 0.0) return;
     if (timeMs <= 0) timeMs = util::nowMs();
@@ -402,13 +309,11 @@ void MarketDataService::appendHistoryLocked(const std::string& symbol, double pr
             if (points.back().price != price) {
                 points.back().price = price;
                 points.back().timeMs = std::max(points.back().timeMs, timeMs);
-                historyDirty_ = true;
             }
             return;
         }
     }
     points.push_back({bucket, price});
-    historyDirty_ = true;
     const long long cutoff = timeMs - config_.historyHours * 60LL * 60 * 1000;
     while (!points.empty() && points.front().timeMs < cutoff) points.pop_front();
     while (points.size() > historyCapacity()) points.pop_front();
@@ -433,16 +338,22 @@ Status MarketDataService::statusLocked() const {
     status.lastError = lastError_;
     status.lastUpdateMs = lastUpdateMs_;
     status.note = note_;
-    if (historical_) {
+    if (loading_) {
+        status.mode = "loading";
+        status.provider = "historical-dataset";
+        status.description = "Loading historical datasets";
+        status.stale = false;
+        if (!loadingProgress_.empty()) status.note += " " + loadingProgress_;
+    } else if (historical_) {
         status.mode = "historical";
         status.provider = "historical-dataset";
-        status.description = "Historical one-minute replay from local CSV datasets";
+        status.description = "Historical one-minute replay from local JSON datasets";
         status.stale = false;
     } else {
-        status.mode = "simulated";
-        status.provider = "deterministic-simulation";
-        status.description = "SIMULATED prices - deterministic model, not real exchange data";
-        status.stale = false;
+        status.mode = "unavailable";
+        status.provider = "none";
+        status.description = "No historical dataset available - run ingestion";
+        status.stale = true;
     }
     return status;
 }
@@ -452,79 +363,16 @@ Status MarketDataService::status() const {
     return statusLocked();
 }
 
-double MarketDataService::simulatedPrice(const Instrument& instrument, long long timeMs) {
-    // Sum of sine waves with fixed periods and per-symbol phases: smooth,
-    // bounded, and a pure function of (symbol, time).
-    static const double kPeriodsSec[] = {7 * 86400.0, 86400.0, 7200.0, 420.0, 45.0};
-    static const double kAmplitude[] = {0.030, 0.012, 0.006, 0.0018, 0.0006};
-    const double twoPi = 6.283185307179586;
-    unsigned int seed = hashSymbol(instrument.symbol);
-    double seconds = static_cast<double>(timeMs) / 1000.0;
-    double factor = 1.0;
-    for (int i = 0; i < 5; ++i) {
-        double phase = twoPi * static_cast<double>((seed >> (i * 5)) & 0xFF) / 255.0;
-        factor += kAmplitude[i] * std::sin(twoPi * seconds / kPeriodsSec[i] + phase);
-    }
-    return roundCents(instrument.referencePrice * factor);
-}
-
-Quote MarketDataService::simulatedQuote(const Instrument& instrument, long long nowMs) const {
-    long long dayStart = nowMs - (nowMs % kDayMs);
-    Quote q;
-    q.symbol = instrument.symbol;
-    q.hasData = true;
-    q.price = simulatedPrice(instrument, nowMs);
-    q.previousClose = simulatedPrice(instrument, dayStart - 1);
-    q.open = simulatedPrice(instrument, dayStart + 5 * 60 * 1000);
-    // Day range: sample the curve once a minute from the day's start until now.
-    q.high = q.low = q.price;
-    for (long long t = dayStart; t < nowMs; t += 60 * 1000) {
-        double p = simulatedPrice(instrument, t);
-        q.high = std::max(q.high, p);
-        q.low = std::min(q.low, p);
-    }
-    q.change = roundCents(q.price - q.previousClose);
-    q.changePercent = q.previousClose != 0.0 ? q.change / q.previousClose * 100.0 : 0.0;
-    q.quoteTimeMs = nowMs;
-    return q;
-}
-
-void MarketDataService::updateSimulatedQuotes() {
-    const long long now = util::nowMs();
-    std::vector<Quote> changed;
-    changed.reserve(instruments_.size());
-    for (const auto& instrument : instruments_) changed.push_back(simulatedQuote(instrument, now));
-
-    std::function<void(const Quote&, const Status&)> callback;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        for (const auto& q : changed) {
-            quotes_[q.symbol] = q;
-            appendHistoryLocked(q.symbol, q.price, now);
-        }
-        if (!changed.empty()) lastUpdateMs_ = now;
-        callback = callback_;
-    }
-    if (callback) {
-        const Status current = status();
-        for (const auto& q : changed) callback(q, current);
-    }
-}
-
 void MarketDataService::run() {
+    if (loading_) loadHistoricalDatasets();
     if (historical_) {
+        autoStartReplay();
         runHistorical();
         return;
     }
     while (running_) {
-        updateSimulatedQuotes();
-        const long long now = util::nowMs();
-        if (now - lastPersistMs_ >= config_.historyPersistMs) {
-            lastPersistMs_ = now;
-            persistHistory();
-        }
         std::unique_lock<std::mutex> lock(mutex_);
-        wake_.wait_for(lock, std::chrono::milliseconds(config_.pollIntervalMs),
+        wake_.wait_for(lock, std::chrono::milliseconds(config_.replayIntervalMs),
                        [this] { return !running_.load(); });
     }
 }
@@ -592,7 +440,6 @@ void MarketDataService::onReplayCandle(const std::string& symbol, const Candle& 
     lastUpdateMs_ = lastUpdateMs_ > closeMs ? lastUpdateMs_ : closeMs;
     appendHistoryLocked(symbol, quote.price, closeMs);
     replayDirty_[symbol] = closeMs;
-    historyDirty_ = false;  // the CSV is the source of truth in historical mode
 }
 
 void MarketDataService::syncHistoricalQuotes() {
@@ -653,7 +500,6 @@ void MarketDataService::syncHistoricalQuotes() {
         for (const auto& item : window) points.push_back({item.closeTimeMs(), item.close});
         while (points.size() > historyCapacity()) points.pop_front();
     }
-    historyDirty_ = false;  // historical history is derived from the CSV, not persisted
 }
 
 void MarketDataService::publishHistoricalQuotes(bool force) {

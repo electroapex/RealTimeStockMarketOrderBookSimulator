@@ -1,8 +1,9 @@
 /**
  * @file MarketData.hpp
  *
- * Market-data service: historical replay from local one-minute datasets, or a
- * clearly labelled deterministic simulation when no valid dataset is present.
+ * Market-data service: historical replay from the local one-minute JSON
+ * datasets. Simulated prices have been removed; when no dataset is present the
+ * service reports `unavailable` instead of inventing data.
  */
 
 #pragma once
@@ -22,20 +23,19 @@
 
 namespace market {
 
-/** A tradable instrument from backend/config/instruments.csv. */
+/** A tradable instrument from backend/config/instruments.json. */
 struct Instrument {
     std::string symbol;
     std::string name;
     std::string sector;
     std::string currency = "USD";  ///< Instrument currency (USD, USDT, EUR, ...).
-    double referencePrice = 0.0;  ///< Centre of the simulated curve; simulation mode only.
 };
 
 /** Latest quote for one instrument. */
 struct Quote {
     std::string symbol;
     bool hasData = false;
-    double price = 0.0;  ///< Reference price (historical candle close or simulated price).
+    double price = 0.0;  ///< Reference price (latest closed historical candle close).
     double previousClose = 0.0;
     double open = 0.0;
     double high = 0.0;
@@ -56,40 +56,38 @@ struct QuotePoint {
 
 /** Environment-driven configuration (see README.md). */
 struct MarketConfig {
-    std::string mode = "auto";  ///< auto | historical | simulated (legacy "live" -> auto)
+    std::string mode = "auto";      ///< auto | historical (legacy "live"/"simulated" -> auto with a note)
     std::string historicalDir = "backend/data/historical";
-    int pollIntervalMs = 1200;      ///< Simulated mode: all symbols per tick (min 500).
     int replayIntervalMs = 200;     ///< Historical mode: real-time pacing slice (min 50).
     int defaultReplaySpeed = 1;     ///< Must be one of 1, 2, 5, 10, 30, 60.
     int maxCandleResponse = 5000;   ///< Maximum candles returned by one history request.
     long long historyHours = 48;    ///< Rolling retention window for reference-price history.
-    std::string historyFile = "backend/data/market_history.json";  ///< Simulated-mode persistence path.
-    int historyPersistMs = 60000;   ///< How often a dirty simulated history is written to disk.
+    bool deferLoad = false;         ///< Parse datasets in the background (server startup, so HTTP binds first).
+    bool replayAutoStart = true;    ///< Start the historical replay once the datasets are loaded.
 };
 
 /** What the data currently is, so the UI can never mislabel it. */
 struct Status {
-    std::string mode;         ///< "historical" or "simulated"
-    std::string provider;     ///< "historical-dataset" or "deterministic-simulation"
+    std::string mode;         ///< "loading", "historical" or "unavailable"
+    std::string provider;     ///< "historical-dataset" or "none"
     std::string description;  ///< Human-readable label shown in the UI.
-    std::string note;         ///< Why a fallback is active, if it was not requested.
+    std::string note;         ///< Why the data is unavailable, if it is.
     std::string lastError;    ///< Last data error ("" when none).
     long long lastUpdateMs = 0;
-    bool stale = false;       ///< Always false for historical; simulated is live by definition.
+    bool stale = false;       ///< True only when no dataset could be loaded.
 };
 
-MarketConfig loadMarketConfig();
+MarketConfig loadMarketConfig(bool deferLoad = false);
 
-/** Parse instruments.csv. Lines starting with '#' and the header row are skipped. */
+/** Parse instruments.json. */
 bool loadInstruments(const std::string& path, std::vector<Instrument>& result, std::string& error);
 
 /**
  * @brief Owns the quote table, the historical store and the replay driver.
  *
- * `auto` chooses historical mode when at least one valid dataset loads and
- * deterministic simulation otherwise. The two modes never mix: a symbol with
- * no dataset stays without data in historical mode, and simulated prices are
- * never injected into a historical session.
+ * The service only serves historical data. If no valid dataset loads, it
+ * reports `unavailable`; prices are never simulated at runtime, and a symbol
+ * with no dataset simply has no data.
  *
  * Historical replay is driven from the existing background thread: each tick
  * converts elapsed wall-clock time into virtual time (`elapsed * speed`) and
@@ -126,12 +124,9 @@ public:
     /**
      * Record an executed trade as the latest traded price. It intentionally
      * does not change the reference `price`, daily high/low or reference-price
-     * history; those belong to the market-data source (historical or simulated).
+     * history; those belong to the historical market-data source.
      */
     Quote recordTrade(const std::string& symbol, double price, long long timeMs);
-
-    /** Deterministic simulated price for `symbol` at `timeMs` (exposed for testing). */
-    static double simulatedPrice(const Instrument& instrument, long long timeMs);
 
     // ---- Historical / replay surface -------------------------------------
 
@@ -162,15 +157,13 @@ public:
 private:
     void run();
     void runHistorical();
-    void updateSimulatedQuotes();
+    void loadHistoricalDatasets();
+    void autoStartReplay();
     void onReplayCandle(const std::string& symbol, const Candle& candle);
     void syncHistoricalQuotes();
     void publishHistoricalQuotes(bool force);
     void clearPublishMarkers();
-    Quote simulatedQuote(const Instrument& instrument, long long nowMs) const;
     void appendHistoryLocked(const std::string& symbol, double price, long long timeMs);
-    void loadHistory();
-    void persistHistory();
     Status statusLocked() const;
 
     std::vector<Instrument> instruments_;
@@ -178,8 +171,11 @@ private:
     MarketConfig config_;
     HistoricalDataStore historicalStore_;
     ReplayEngine replay_;
-    bool historical_ = false;
+    std::atomic<bool> historical_{false};
+    std::atomic<bool> loading_{false};
+    std::string requestedMode_;  ///< Resolved MARKET_DATA_MODE (auto | historical)
     std::string note_;
+    std::string loadingProgress_;  ///< "dataset 3/17 (AAPL)" while the datasets load
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
@@ -189,8 +185,6 @@ private:
     std::map<std::string, long long> lastPublishedClose_;   // throttle duplicate price events
     std::string lastError_;
     long long lastUpdateMs_ = 0;
-    bool historyDirty_ = false;
-    long long lastPersistMs_ = 0;
 
     std::function<void(const Quote&, const Status&)> callback_;
     std::function<void(const std::string&, const ReplayStatus&)> replayEventCallback_;

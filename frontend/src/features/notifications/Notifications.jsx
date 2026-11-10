@@ -1,61 +1,101 @@
+import { useEffect, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '../../app/store/hooks';
-import { selectAllNotifications, markAllAsRead, clearAll, removeNotification } from './notificationsSlice';
+import { fetchNotifications, markNotificationReadThunk, markAllNotificationsReadThunk, deleteNotificationThunk, clearAllNotificationsThunk } from './notificationsSlice';
+import { selectAllNotifications, selectUnreadCount } from './notificationsSlice';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Card } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { Modal } from '../../components/ui/Modal';
+import { formatTime } from '../../utils/format';
+
+const CATEGORIES = ['All', 'Trades', 'Account', 'Watchlist', 'System'];
+
+function iconFor(n) {
+    const type = (n.eventType || '').toLowerCase();
+    if (type.includes('buy')) return '↑';
+    if (type.includes('sell') || type.includes('stop') || type.includes('liquidat')) return '↓';
+    if (type.includes('balance')) return '$';
+    if (type.includes('watchlist') || type.includes('price.alert')) return '★';
+    if (type.includes('rejected') || type.includes('failed')) return '!';
+    return '•';
+}
+
+function colorFor(n) {
+    const type = (n.eventType || '').toLowerCase();
+    if (type.includes('buy') || type.includes('profit') || type.includes('balance.updated')) return 'text-[var(--ok)]';
+    if (type.includes('sell') || type.includes('stop') || type.includes('liquidat') || type.includes('rejected') || type.includes('failed')) return 'text-[var(--bad)]';
+    return 'text-[var(--mute)]';
+}
+
 export default function Notifications() {
     const dispatch = useAppDispatch();
     const notifications = useAppSelector(selectAllNotifications);
-    return (<div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <PageHeader title="Notifications" description="System alerts, trade executions, and account updates."/>
+    const unread = useAppSelector(selectUnreadCount);
+    const [tab, setTab] = useState('All');
+    const [confirmClear, setConfirmClear] = useState(false);
 
-        {notifications.length > 0 && (<div className="flex gap-2">
-            <button onClick={() => dispatch(markAllAsRead())} className="rounded-[10px] border border-[var(--line)] bg-[var(--card)] px-4 py-2.5 text-[13px] font-semibold text-[var(--ink)] transition-all hover:border-[var(--gold)] hover:text-[var(--gold)] active:scale-[0.98]">
-              Mark All Read
-            </button>
-            <button onClick={() => dispatch(clearAll())} className="rounded-[10px] border border-[var(--bad)]/30 bg-[color-mix(in_srgb,var(--bad)_8%,transparent)] px-4 py-2.5 text-[13px] font-semibold text-[var(--bad)] transition-all hover:bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] active:scale-[0.98]">
-              Clear All
-            </button>
-          </div>)}
-      </div>
+    useEffect(() => { dispatch(fetchNotifications()); }, [dispatch]);
 
-      <Card>
-        {notifications.length === 0 ? (<div className="flex flex-col items-center justify-center py-12 text-center">
-            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[var(--bg2)] text-2xl">
-              📭
+    const filtered = tab === 'All' ? notifications : notifications.filter((n) => n.category === tab.toLowerCase());
+
+    return (
+        <div className="space-y-6">
+            <PageHeader title="Notifications" description="Your in-app notification center." />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-1">
+                    {CATEGORIES.map((c) => (
+                        <button key={c} type="button" onClick={() => setTab(c)}
+                            className={`rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-all ${tab === c ? 'bg-[var(--gold)] text-[#1a1405]' : 'border border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)]'}`}>
+                            {c}
+                        </button>
+                    ))}
+                </div>
+                <div className="flex gap-2">
+                    <Button size="sm" variant="secondary" onClick={() => dispatch(markAllNotificationsReadThunk())} disabled={unread === 0}>
+                        Mark all read
+                    </Button>
+                    <Button size="sm" variant="danger" onClick={() => setConfirmClear(true)} disabled={notifications.length === 0}>
+                        Clear all
+                    </Button>
+                </div>
             </div>
-            <h3 className="mb-2 font-display text-lg font-bold text-[var(--ink)]">No notifications</h3>
-            <p className="text-sm text-[var(--mute)]">
-              You're all caught up! New alerts will appear here.
-            </p>
-          </div>) : (<div className="flex flex-col gap-2">
-            {notifications.map((n) => {
-                const date = new Date(n.timestamp);
-                return (<div key={n.id} className={`group relative flex items-start gap-4 rounded-2xl border p-4 transition-all duration-200 ${n.read
-                        ? 'border-[var(--line)] bg-[var(--bg2)]'
-                        : 'border-[var(--gold)]/30 bg-[color-mix(in_srgb,var(--gold)_5%,transparent)] shadow-[inset_2px_0_0_0_var(--gold)]'}`}>
-                  <div className="flex-1">
-                    <div className="flex items-center justify-between">
-                      <h4 className={`text-[14px] font-semibold ${!n.read ? 'text-[var(--ink)]' : 'text-[var(--mute)]'}`}>
-                        {n.title}
-                      </h4>
-                      <span className="text-[11px] font-mono text-[var(--ink-faint)]">
-                        {date.toLocaleString()}
-                      </span>
-                    </div>
-                    <p className={`mt-1 text-[13px] ${!n.read ? 'text-[var(--mute)]' : 'text-[var(--ink-faint)]'}`}>
-                      {n.message}
-                    </p>
-                  </div>
 
-                  <button onClick={() => dispatch(removeNotification(n.id))} className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-[var(--line)] text-[var(--ink-faint)] opacity-0 transition-all hover:border-[var(--bad)] hover:text-[var(--bad)] group-hover:opacity-100">
-                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/>
-                    </svg>
-                  </button>
-                </div>);
-            })}
-          </div>)}
-      </Card>
-    </div>);
+            <Card title="Notifications" description={`${unread} unread · ${notifications.length} total`}>
+                {filtered.length === 0 ? (
+                    <p className="py-10 text-center text-[13px] text-[var(--mute)]">No notifications.</p>
+                ) : (
+                    <ul className="divide-y divide-[var(--line)]">
+                        {filtered.map((n) => (
+                            <li key={n.id} className={`flex items-start gap-3 px-2 py-3 ${n.read ? 'opacity-60' : ''}`}>
+                                <span className={`mt-0.5 text-[16px] ${colorFor(n)}`}>{iconFor(n)}</span>
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-2">
+                                        <p className="text-[13px] font-semibold text-[var(--ink)]">{n.title}</p>
+                                        {!n.read && <span className="h-2 w-2 rounded-full bg-[var(--bad)]" />}
+                                    </div>
+                                    <p className="mt-0.5 whitespace-pre-line text-[12px] text-[var(--mute)]">{n.message}</p>
+                                    <p className="mt-1 text-[10.5px] text-[var(--ink-faint)]">{n.category} · {formatTime(n.timestamp)}</p>
+                                </div>
+                                <div className="flex shrink-0 gap-1">
+                                    {!n.read && (
+                                        <Button size="sm" variant="ghost" onClick={() => dispatch(markNotificationReadThunk(n.id))}>Read</Button>
+                                    )}
+                                    <Button size="sm" variant="ghost" onClick={() => dispatch(deleteNotificationThunk(n.id))}>Delete</Button>
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </Card>
+
+            <Modal isOpen={confirmClear} onClose={() => setConfirmClear(false)} title="Clear all notifications?">
+                <p className="text-[13px] text-[var(--mute)]">This will permanently delete all notifications.</p>
+                <div className="mt-4 flex justify-end gap-2">
+                    <Button variant="secondary" size="sm" onClick={() => setConfirmClear(false)}>Cancel</Button>
+                    <Button variant="danger" size="sm" onClick={() => { dispatch(clearAllNotificationsThunk()); setConfirmClear(false); }}>Clear all</Button>
+                </div>
+            </Modal>
+        </div>
+    );
 }

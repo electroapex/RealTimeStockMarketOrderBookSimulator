@@ -9,6 +9,7 @@
 #pragma once
 
 #include "database/connection/Database.hpp"
+#include "database/repositories/notification/NotificationRepository.hpp"
 #include "database/repositories/order/OrderRepository.hpp"
 #include "database/repositories/trade/TradeRepository.hpp"
 #include "market/MarketData.hpp"
@@ -27,9 +28,10 @@ class TradingService {
 public:
     TradingService(matching::MatchingEngine& engine, database::Database& db,
                    database::OrderRepository& orders, database::TradeRepository& trades,
+                   database::NotificationRepository& notifications,
                    websocket::WebSocketManager& ws, market::MarketDataService& marketData,
                    PortfolioService& portfolio)
-        : engine_(engine), db_(db), orders_(orders), trades_(trades), ws_(ws),
+        : engine_(engine), db_(db), orders_(orders), trades_(trades), notifications_(notifications), ws_(ws),
           marketData_(marketData), portfolio_(portfolio) {}
 
     /** Place an order; `currentPrice` (>0) lets an already-reached stop trigger at once. */
@@ -37,6 +39,11 @@ public:
                             matching::MatchResult& result, std::string& error);
 
     matching::Outcome cancel(const std::string& id, matching::MatchResult& result, std::string& error);
+
+    /** Create, persist and broadcast a notification (best-effort). */
+    void notify(int accountId, const std::string& category, const std::string& eventType,
+                const std::string& title, const std::string& message,
+                const std::string& symbol, const std::string& tradeId);
 
     /** Market price moved: activate every stop of `symbol` that is now reached. Returns activations. */
     int onPrice(const std::string& symbol, double price);
@@ -67,6 +74,7 @@ private:
     database::Database& db_;
     database::OrderRepository& orders_;
     database::TradeRepository& trades_;
+    database::NotificationRepository& notifications_;
     websocket::WebSocketManager& ws_;
     market::MarketDataService& marketData_;
     PortfolioService& portfolio_;

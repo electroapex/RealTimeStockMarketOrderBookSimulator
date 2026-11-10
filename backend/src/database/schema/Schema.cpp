@@ -58,6 +58,8 @@ bool Schema::createTables(Database& db, std::string& error) {
         " price DECIMAL(18,4) NOT NULL,"
         " trigger_price DECIMAL(18,4) NOT NULL DEFAULT 0,"
         " triggered TINYINT(1) NOT NULL DEFAULT 0,"
+        " take_profit DECIMAL(18,4) NOT NULL DEFAULT 0,"
+        " stop_loss DECIMAL(18,4) NOT NULL DEFAULT 0,"
         " source VARCHAR(8) NOT NULL DEFAULT 'user',"
         " quantity INT NOT NULL,"
         " filled INT NOT NULL DEFAULT 0,"
@@ -102,6 +104,8 @@ bool Schema::createTables(Database& db, std::string& error) {
         " symbol VARCHAR(16) NOT NULL,"
         " quantity DECIMAL(18,8) NOT NULL DEFAULT 0,"
         " avg_price DECIMAL(18,4) NOT NULL DEFAULT 0,"
+        " take_profit DECIMAL(18,4) NOT NULL DEFAULT 0,"
+        " stop_loss DECIMAL(18,4) NOT NULL DEFAULT 0,"
         " currency VARCHAR(8) NOT NULL DEFAULT 'USD',"
         " updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),"
         " PRIMARY KEY (account_id, symbol),"
@@ -118,9 +122,38 @@ bool Schema::createTables(Database& db, std::string& error) {
         " realized_pnl DECIMAL(22,4) NOT NULL DEFAULT 0,"
         " currency VARCHAR(8) NOT NULL,"
         " executed_at DATETIME(3) NOT NULL,"
-        " trade_id VARCHAR(32) NOT NULL UNIQUE,"
+        " trade_id VARCHAR(32) NOT NULL,"
         " FOREIGN KEY (account_id) REFERENCES demo_account(id),"
-        " FOREIGN KEY (trade_id) REFERENCES trades(id)"
+        " FOREIGN KEY (trade_id) REFERENCES trades(id),"
+        " UNIQUE KEY uq_portfolio_trade_side (trade_id, side)"
+        ") ENGINE=InnoDB";
+    const std::string notifications =
+        "CREATE TABLE IF NOT EXISTS notifications ("
+        " id VARCHAR(32) NOT NULL PRIMARY KEY,"
+        " account_id INT NOT NULL,"
+        " title VARCHAR(128) NOT NULL,"
+        " message TEXT NOT NULL,"
+        " category VARCHAR(32) NOT NULL,"
+        " event_type VARCHAR(48) NOT NULL,"
+        " related_symbol VARCHAR(16) NULL,"
+        " related_trade_id VARCHAR(32) NULL,"
+        " is_read TINYINT(1) NOT NULL DEFAULT 0,"
+        " created_at DATETIME(3) NOT NULL,"
+        " FOREIGN KEY (account_id) REFERENCES demo_account(id),"
+        " INDEX idx_notifications_account_created (account_id, created_at),"
+        " INDEX idx_notifications_account_read (account_id, is_read)"
+        ") ENGINE=InnoDB";
+    const std::string priceAlerts =
+        "CREATE TABLE IF NOT EXISTS price_alerts ("
+        " id VARCHAR(32) NOT NULL PRIMARY KEY,"
+        " account_id INT NOT NULL,"
+        " symbol VARCHAR(16) NOT NULL,"
+        " target_price DECIMAL(18,4) NOT NULL,"
+        " direction VARCHAR(8) NOT NULL,"   // above | below
+        " triggered TINYINT(1) NOT NULL DEFAULT 0,"
+        " created_at DATETIME(3) NOT NULL,"
+        " FOREIGN KEY (account_id) REFERENCES demo_account(id),"
+        " INDEX idx_price_alerts_account (account_id)"
         ") ENGINE=InnoDB";
     const std::string fxRates =
         "CREATE TABLE IF NOT EXISTS fx_rates ("
@@ -133,7 +166,8 @@ bool Schema::createTables(Database& db, std::string& error) {
         ") ENGINE=InnoDB";
     return db.execute(orders, error) && db.execute(trades, error) &&
            db.execute(demoAccount, error) && db.execute(holdings, error) &&
-           db.execute(portfolioTransactions, error) && db.execute(fxRates, error);
+           db.execute(portfolioTransactions, error) && db.execute(fxRates, error) &&
+           db.execute(notifications, error) && db.execute(priceAlerts, error);
 }
 
 bool Schema::migrate(Database& db, std::string& error) {
@@ -174,6 +208,12 @@ bool Schema::migrate(Database& db, std::string& error) {
     if (columnType(db, "orders", "triggered").empty()) {
         if (!db.execute("ALTER TABLE orders ADD COLUMN triggered TINYINT(1) NOT NULL DEFAULT 0", error)) return false;
     }
+    if (columnType(db, "orders", "take_profit").empty()) {
+        if (!db.execute("ALTER TABLE orders ADD COLUMN take_profit DECIMAL(18,4) NOT NULL DEFAULT 0", error)) return false;
+    }
+    if (columnType(db, "orders", "stop_loss").empty()) {
+        if (!db.execute("ALTER TABLE orders ADD COLUMN stop_loss DECIMAL(18,4) NOT NULL DEFAULT 0", error)) return false;
+    }
     if (columnType(db, "orders", "source").empty()) {
         if (!db.execute("ALTER TABLE orders ADD COLUMN source VARCHAR(8) NOT NULL DEFAULT 'user'", error)) return false;
     }
@@ -200,6 +240,17 @@ bool Schema::migrate(Database& db, std::string& error) {
     }
     if (!indexExists(db, "trades", "idx_trades_executed")) {
         if (!db.execute("CREATE INDEX idx_trades_executed ON trades (executed_at)", error)) return false;
+    }
+    // portfolio_transactions.id was the PK but both buy/sell sides shared trade_id,
+    // so a trade with both sides being user collided. Move uniqueness to (trade_id, side).
+    if (!indexExists(db, "portfolio_transactions", "idx_portfolio_trade_id")) {
+        if (!db.execute("CREATE INDEX idx_portfolio_trade_id ON portfolio_transactions (trade_id)", error)) return false;
+    }
+    if (indexExists(db, "portfolio_transactions", "trade_id")) {
+        if (!db.execute("ALTER TABLE portfolio_transactions DROP INDEX trade_id", error)) return false;
+    }
+    if (!indexExists(db, "portfolio_transactions", "uq_portfolio_trade_side")) {
+        if (!db.execute("ALTER TABLE portfolio_transactions ADD UNIQUE KEY uq_portfolio_trade_side (trade_id, side)", error)) return false;
     }
     return true;
 }

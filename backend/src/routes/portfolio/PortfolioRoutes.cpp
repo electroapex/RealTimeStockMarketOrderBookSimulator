@@ -48,6 +48,8 @@ void PortfolioRoutes::registerRoutes(crow::SimpleApp& app, trading::PortfolioSer
             item["currency"] = h.currency;
             item["quantity"] = h.quantity;
             item["avgPrice"] = h.avgPrice;
+            item["takeProfit"] = h.takeProfit;
+            item["stopLoss"] = h.stopLoss;
             item["marketPrice"] = h.marketPrice;
             item["marketValue"] = h.marketValue;
             item["unrealizedPnl"] = h.unrealizedPnl;

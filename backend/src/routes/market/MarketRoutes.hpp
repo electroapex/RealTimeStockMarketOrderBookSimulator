@@ -17,8 +17,8 @@ namespace routes {
  * @brief Registers /api/market/status, /instruments, /quotes, /price/<symbol>
  *        and /history/<symbol>.
  *
- * Quotes come from the MarketDataService (historical replay or labelled
- * simulation); "volume" is the volume executed in this simulator today
+ * Quotes come from the MarketDataService (historical replay); "volume" is the
+ * volume executed in this simulator today
  * (UTC), computed from the trades table. `/history` returns reference-price
  * points by default; with `timeframe`/`from`/`to` it returns aggregated
  * candles from the historical store, clipped to the current replay position.

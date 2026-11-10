@@ -5,9 +5,8 @@
  * `market.price_update` WebSocket events. A quote the backend does not have
  * yet has `price === null`; selectors that rank instruments skip those.
  * `history` keeps the recent quote series used by the price chart. It is
- * seeded from GET /api/market/history (simulated mode has a deterministic
- * prefill; live mode only has observations actually received) and then
- * extended by live quotes.
+ * seeded from GET /api/market/history (observations actually received) and
+ * then extended by live quotes.
  */
 import { createSlice, createEntityAdapter, createAsyncThunk, createSelector } from '@reduxjs/toolkit';
 import { Heap } from '../../dsa/data-structures/heap/Heap.js';

@@ -11,13 +11,13 @@ import { orderBookReducer } from '../../features/order-book/orderBookSlice';
 import { tradingReducer } from '../../features/trading/tradingSlice';
 import { tradesReducer } from '../../features/trading/tradesSlice';
 import { portfolioReducer } from '../../features/portfolio/portfolioSlice';
+import { portfolioAccountReducer } from '../../features/portfolio/portfolioAccountSlice';
 import { watchlistReducer } from '../../features/watchlist/watchlistSlice';
 import { notificationsReducer } from '../../features/notifications/notificationsSlice';
 import { preferencesReducer } from '../../features/settings/preferencesSlice';
 import { realtimeReducer } from '../../features/realtime/realtimeSlice';
 import { marketDataModeReducer } from '../../features/market-data/marketDataModeSlice';
 import { alertsReducer, persistAlerts } from '../../features/alerts/alertsSlice';
-import { simulationReducer } from '../../features/simulation/simulationSlice';
 import { replayReducer } from '../../features/replay/replaySlice';
 export const store = configureStore({
     reducer: {
@@ -26,13 +26,13 @@ export const store = configureStore({
         trading: tradingReducer,
         trades: tradesReducer,
         portfolio: portfolioReducer,
+        portfolioAccount: portfolioAccountReducer,
         watchlist: watchlistReducer,
         notifications: notificationsReducer,
         preferences: preferencesReducer,
         realtime: realtimeReducer,
         marketDataMode: marketDataModeReducer,
         alerts: alertsReducer,
-        simulation: simulationReducer,
         replay: replayReducer,
     },
 });

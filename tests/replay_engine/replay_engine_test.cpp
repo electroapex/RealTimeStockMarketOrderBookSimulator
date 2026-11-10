@@ -109,7 +109,6 @@ market::Instrument makeInstrument(const std::string& symbol) {
     instrument.symbol = symbol;
     instrument.name = symbol;
     instrument.sector = "Test";
-    instrument.referencePrice = 100.0;
     return instrument;
 }
 
@@ -295,7 +294,6 @@ int main() {
     {
         setenv("MARKET_DATA_MODE", "historical", 1);
         setenv("MARKET_HISTORICAL_DIR", fixture.dir.c_str(), 1);
-        setenv("MARKET_HISTORY_FILE", (root + "/history.json").c_str(), 1);
 
         auto config = market::loadMarketConfig();
         std::vector<market::Instrument> instruments = {makeInstrument("BTC"), makeInstrument("ETH"),
@@ -321,7 +319,7 @@ int main() {
         CHECK(traded.hasLastTrade && traded.lastTradePrice == 999.0, "executed trade updates lastTradePrice");
 
         const auto history = service.history("BTC", service.historyCapacity());
-        CHECK(!history.empty(), "historical reference history is seeded from the CSV");
+        CHECK(!history.empty(), "historical reference history is seeded from the JSON dataset");
         CHECK(!history.empty() && history.back().price == 101.0, "history uses candle close prices");
 
         auto candles = service.historicalCandles("BTC", "1m", 0, 0, 100);
@@ -343,31 +341,26 @@ int main() {
         service.stop();
     }
 
-    // ============ Test 12: simulated fallback and mode isolation ============
+    // ============ Test 12: no simulated fallback ============
     {
         const std::string empty = root + "/empty_historical";
         std::filesystem::create_directories(empty);
         setenv("MARKET_DATA_MODE", "auto", 1);
         setenv("MARKET_HISTORICAL_DIR", empty.c_str(), 1);
-        setenv("MARKET_HISTORY_FILE", (root + "/sim_history.json").c_str(), 1);
 
         auto config = market::loadMarketConfig();
         std::vector<market::Instrument> instruments = {makeInstrument("BTC")};
         market::MarketDataService service(instruments, config);
-        CHECK(!service.historicalMode(), "auto falls back to simulation with no datasets");
-        CHECK(service.status().mode == "simulated", "status reports simulation");
-        CHECK(service.status().note.find("simulation") != std::string::npos, "fallback is explained in the note");
+        CHECK(!service.historicalMode(), "auto stays without historical data when no dataset exists");
+        CHECK(service.status().mode == "unavailable", "status reports unavailable instead of simulated");
+        CHECK(service.status().note.find("simulated data is disabled") != std::string::npos,
+              "the unavailable state explains that simulation is disabled");
         CHECK(service.replayStatus().available == false, "replay is unavailable without historical data");
-
-        const market::Instrument& instrument = service.instruments().front();
-        const double first = market::MarketDataService::simulatedPrice(instrument, kBase);
-        const double second = market::MarketDataService::simulatedPrice(instrument, kBase);
-        CHECK(first == second && first > 0.0, "simulated price is deterministic");
 
         service.startReplay();
         const market::Quote quote = service.recordTrade("BTC", 999.0, util::nowMs());
-        CHECK(quote.hasLastTrade && quote.lastTradePrice == 999.0, "simulated trade records lastTradePrice");
-        CHECK(quote.price != 999.0, "simulated trade does not replace the reference price");
+        CHECK(quote.hasLastTrade && quote.lastTradePrice == 999.0, "trade records lastTradePrice without data");
+        CHECK(quote.price != 999.0, "a trade never replaces the reference price");
         service.stop();
     }
 

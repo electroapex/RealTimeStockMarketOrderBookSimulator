@@ -147,27 +147,50 @@ export async function getCandles(symbol, intervalSeconds = 60) {
     return request(`/trades/candles?symbol=${encodeURIComponent(symbol)}&interval=${intervalSeconds}`);
 }
 
-export async function getSimulationStatus() {
-    return request('/simulation/status');
+export async function getNotifications(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.category) qs.set('category', params.category);
+    if (params.unread) qs.set('unread', '1');
+    if (params.limit) qs.set('limit', params.limit);
+    if (params.offset) qs.set('offset', params.offset);
+    const q = qs.toString();
+    return request(`/notifications${q ? '?' + q : ''}`);
 }
 
-export async function startSimulation(intervalMs) {
-    return request('/simulation/start', {
+export async function markNotificationRead(id) {
+    return request(`/notifications/${id}/read`, { method: 'POST' });
+}
+
+export async function markAllNotificationsRead() {
+    return request('/notifications/read-all', { method: 'POST' });
+}
+
+export async function deleteNotification(id) {
+    return request(`/notifications/${id}`, { method: 'DELETE' });
+}
+
+export async function clearAllNotifications() {
+    return request('/notifications/clear', { method: 'POST' });
+}
+
+export async function getPriceAlerts() {
+    return request('/price-alerts');
+}
+
+export async function createPriceAlert(symbol, targetPrice, direction) {
+    return request('/price-alerts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ intervalMs }),
+        body: JSON.stringify({ symbol, targetPrice, direction }),
     });
 }
 
-export async function stopSimulation() {
-    return request('/simulation/stop', { method: 'POST' });
+export async function deletePriceAlert(id) {
+    return request(`/price-alerts/${id}`, { method: 'DELETE' });
 }
 
 export const api = {
     getCandles,
-    getSimulationStatus,
-    startSimulation,
-    stopSimulation,
     getHealth,
     getOrderBook,
     getOrders,
@@ -194,4 +217,12 @@ export const api = {
     getPortfolioAccount,
     addDemoFunds,
     getFxRates,
+    getNotifications,
+    markNotificationRead,
+    markAllNotificationsRead,
+    deleteNotification,
+    clearAllNotifications,
+    getPriceAlerts,
+    createPriceAlert,
+    deletePriceAlert,
 };

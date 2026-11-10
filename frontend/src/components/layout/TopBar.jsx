@@ -5,10 +5,10 @@
  * global controls: search, notifications, theme, user. Nothing else.
  */
 import { selectDataSourceLabel } from '../../features/market-data/marketDataModeSlice';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppSelector, useAppDispatch } from '../../app/store/hooks';
-import { selectAllNotifications, selectUnreadCount, markAllAsRead, } from '../../features/notifications/notificationsSlice';
+import { selectAllNotifications, selectUnreadCount, markAllNotificationsReadThunk, fetchNotifications } from '../../features/notifications/notificationsSlice';
 import { ThemeToggle } from '../ui/ThemeToggle';
 const routeTitles = {
     '/': 'Dashboard',
@@ -17,7 +17,6 @@ const routeTitles = {
     '/order-book': 'Order Book',
     '/watchlist': 'Watchlist',
     '/activity': 'Market Activity',
-    '/simulation': 'Simulation',
     '/analytics': 'Analytics',
     '/orders/open': 'Open Orders',
     '/history/trades': 'Trade History',
@@ -35,6 +34,7 @@ export function TopBar({ onMenuToggle }) {
     const dataSource = useAppSelector(selectDataSourceLabel);
     const [query, setQuery] = useState('');
     const [notifOpen, setNotifOpen] = useState(false);
+    useEffect(() => { dispatch(fetchNotifications()); }, [dispatch]);
     const pageTitle = location.pathname.startsWith('/instrument/') ? 'Instrument' : routeTitles[location.pathname] ?? 'StockSim';
     function handleSearch(e) {
         e.preventDefault();
@@ -81,7 +81,7 @@ export function TopBar({ onMenuToggle }) {
               <div className="absolute right-0 top-full z-50 mt-2 w-80 rounded-2xl border border-[var(--line)] bg-[var(--card)] shadow-[var(--shadow)]">
                 <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-2.5">
                   <h2 className="font-display text-[13px] font-bold text-[var(--ink)]">Notifications</h2>
-                  {unreadCount > 0 && (<button onClick={() => dispatch(markAllAsRead())} className="text-[11.5px] font-semibold text-[var(--acc)] hover:text-[var(--gold2)] transition-colors">
+                  {unreadCount > 0 && (<button onClick={() => dispatch(markAllNotificationsReadThunk())} className="text-[11.5px] font-semibold text-[var(--acc)] hover:text-[var(--gold2)] transition-colors">
                       Mark all read
                     </button>)}
                 </div>
@@ -89,14 +89,8 @@ export function TopBar({ onMenuToggle }) {
                   {notifications.length === 0 ? (<p className="px-4 py-8 text-center text-[12px] text-[var(--mute)]">
                       No notifications yet.
                     </p>) : (<ul className="divide-y divide-[var(--line)]">
-                      {notifications.slice(0, 8).map((n) => (<li key={n.id} className="flex items-start gap-2.5 px-4 py-2.5">
-                          <span className={`mt-0.5 text-[13px] font-semibold leading-none ${n.type === 'success'
-                        ? 'text-[var(--ok)]'
-                        : n.type === 'error'
-                            ? 'text-[var(--bad)]'
-                            : n.type === 'warning'
-                                ? 'text-[var(--gold)]'
-                                : 'text-[var(--acc)]'}`}>
+                      {notifications.slice(0, 8).map((n) => (<li key={n.id} className="flex items-start gap-2.5 px-4 py-2.5 cursor-pointer hover:bg-[var(--bg2)]" onClick={() => dispatch(markNotificationReadThunk(n.id))}>
+                          <span className={`mt-0.5 text-[13px] font-semibold leading-none ${n.read ? 'text-[var(--mute)]' : n.type === 'success' ? 'text-[var(--ok)]' : n.type === 'error' ? 'text-[var(--bad)]' : 'text-[var(--acc)]'}`}>
                             {n.type === 'success' ? '✓' : n.type === 'error' ? '✕' : n.type === 'warning' ? '⚠' : 'ℹ'}
                           </span>
                           <div className="min-w-0 flex-1">

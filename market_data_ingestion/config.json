@@ -1,6 +1,5 @@
 {
   "interval": "1m",
-  "maxHistoryYears": 1,
   "overlapMinutes": 5,
   "outputDir": "backend/data/historical",
   "providers": {
@@ -152,5 +151,6 @@
       "license": "Polygon.io Individual Terms of Service; personal, non-commercial",
       "enabled": false
     }
-  }
+  },
+  "maxHistoryMonths": 3
 }

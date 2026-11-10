@@ -30,6 +30,8 @@ std::string runCurl(const std::string& url) {
 
 FxRateService::FxRateService(database::Database& db) : db_(db) {}
 
+FxRateService::~FxRateService() { stop(); }
+
 void FxRateService::start() {
     refresh();
     running_ = true;
@@ -38,13 +40,16 @@ void FxRateService::start() {
 
 void FxRateService::stop() {
     running_ = false;
+    wake_.notify_all();
     if (thread_.joinable()) thread_.join();
 }
 
 void FxRateService::loop() {
     while (running_) {
-        std::this_thread::sleep_for(std::chrono::minutes(5));
-        if (running_) refresh();
+        std::unique_lock<std::mutex> lock(wakeMutex_);
+        if (wake_.wait_for(lock, std::chrono::minutes(5), [this] { return !running_.load(); })) break;
+        lock.unlock();
+        refresh();
     }
 }
 

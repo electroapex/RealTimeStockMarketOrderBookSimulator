@@ -2,6 +2,8 @@
 
 #include "database/connection/Database.hpp"
 
+#include <atomic>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <string>
@@ -12,6 +14,7 @@ namespace trading {
 class FxRateService {
 public:
     explicit FxRateService(database::Database& db);
+    ~FxRateService();
 
     /** Load cached rates and start a background refresh thread. */
     void start();
@@ -29,9 +32,11 @@ private:
 
     database::Database& db_;
     mutable std::mutex mutex_;
+    std::mutex wakeMutex_;
+    std::condition_variable wake_;
     std::map<std::string, double> rates_; // key "FROM_TO"
     bool stale_ = true;
-    bool running_ = false;
+    std::atomic<bool> running_{false};
     std::thread thread_;
 };
 

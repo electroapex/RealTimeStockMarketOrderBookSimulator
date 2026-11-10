@@ -91,7 +91,7 @@ export default function InstrumentDetails() {
           </div>
           <div className="flex items-center gap-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg2)] px-4 py-2">
             <span className="text-[12.5px] font-semibold text-[var(--mute)]">
-              {activeStock.source === 'simulated' ? 'Simulated' : activeStock.source === 'live' ? 'Live' : 'No data'} · quote {formatTime(activeStock.quoteTime)}
+              {activeStock.source === 'historical' ? 'Historical' : 'No data'} · quote {formatTime(activeStock.quoteTime)}
             </span>
           </div>
         </div>

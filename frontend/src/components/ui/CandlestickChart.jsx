@@ -32,7 +32,7 @@ function chartOptions({ height, width }) {
         height,
         width,
         layout: {
-            background: getCssVar('--bg') || '#ffffff',
+            background: { type: 'solid', color: getCssVar('--bg') || '#ffffff' },
             textColor: getCssVar('--ink') || '#1e293b',
             fontSize: 12,
         },
@@ -55,6 +55,7 @@ function chartOptions({ height, width }) {
             barSpacing: 8,
             minBarSpacing: 2,
         },
+        watermark: { visible: false },
     };
 }
 
@@ -74,7 +75,8 @@ export function CandlestickChart({ symbol, height = 320 }) {
     useEffect(() => {
         if (!symbol || !containerRef.current) return;
         const w = containerRef.current.clientWidth || 300;
-        const chart = createChart(containerRef.current, chartOptions({ height, width: w }));
+        const _opts = chartOptions({ height, width: w });
+        const chart = createChart(containerRef.current, { ..._opts, layout: { ..._opts.layout, attributionLogo: false } });
         chartRef.current = chart;
 
         const candleSeries = chart.addSeries(CandlestickSeries, {
@@ -110,6 +112,11 @@ export function CandlestickChart({ symbol, height = 320 }) {
             candleSeriesRef.current?.applyOptions({
                 upColor: getCssVar('--ok') || '#26a69a',
                 downColor: getCssVar('--bad') || '#ef5350',
+                borderColor: getCssVar('--ink') || '#378658',
+                wickColor: getCssVar('--mute') || '#737375',
+            });
+            volumeSeriesRef.current?.applyOptions({
+                color: getCssVar('--mute') || '#94a3b8',
             });
         });
         themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });

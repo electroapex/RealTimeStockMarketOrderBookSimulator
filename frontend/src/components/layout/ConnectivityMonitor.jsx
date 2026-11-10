@@ -1,15 +1,17 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useAppDispatch } from '../../app/store/hooks';
 import { setBackendHealth, setMarketStatus } from '../../features/market-data/marketDataModeSlice';
+import { loadInitialData } from '../../features/realtime/loadInitialData';
 import { api } from '../../services/api/client';
 
 /**
  * Polls /api/health and /api/market/status so the UI can show whether the
- * backend and database are reachable and whether market data is live,
- * simulated or stale. Price and order data itself arrives over WebSocket.
+ * backend and database are reachable and whether market data is loading,
+ * historical or unavailable. Price and order data itself arrives over WebSocket.
  */
 export function ConnectivityMonitor() {
     const dispatch = useAppDispatch();
+    const lastMode = useRef(null);
     useEffect(() => {
         let active = true;
         const check = async () => {
@@ -18,6 +20,15 @@ export function ConnectivityMonitor() {
                 if (!active) return;
                 dispatch(setBackendHealth({ online: true, database: health.database }));
                 dispatch(setMarketStatus(status));
+                // The first snapshot may arrive while the backend is still
+                // parsing datasets (mode "loading"), so it has no prices yet.
+                // Reload it once the data actually becomes available.
+                const mode = status?.mode ?? null;
+                if (lastMode.current !== mode) {
+                    const wasLoading = lastMode.current === null || lastMode.current === 'loading';
+                    lastMode.current = mode;
+                    if (wasLoading && mode === 'historical') dispatch(loadInitialData());
+                }
             } catch {
                 if (!active) return;
                 dispatch(setBackendHealth({ online: false }));

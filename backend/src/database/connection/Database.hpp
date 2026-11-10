@@ -57,6 +57,9 @@ public:
     /** Single-quoted, escaped SQL string literal. */
     std::string quote(const std::string& value);
 
+    /** Single demo account id used by this simulator (centralized). */
+    static int defaultAccountId() { return 1; }
+
     /**
      * Run `work` inside one transaction: COMMIT when it returns true,
      * ROLLBACK when it returns false or throws.

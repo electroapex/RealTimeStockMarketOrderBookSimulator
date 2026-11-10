@@ -34,7 +34,7 @@ function chartOptions({ height, width }) {
         height,
         width,
         layout: {
-            background: getCssVar('--bg') || '#ffffff',
+            background: { type: 'solid', color: getCssVar('--bg') || '#ffffff' },
             textColor: getCssVar('--ink') || '#1e293b',
             fontSize: 12,
             fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
@@ -98,7 +98,8 @@ export function PriceSeriesChart({ symbol, _currentPrice, height = 260, series }
 
         // Lightweight Charts needs a definite container width at creation time.
         const w = containerRef.current.clientWidth || 300;
-        const chart = createChart(containerRef.current, chartOptions({ height, width: w }));
+        const _opts = chartOptions({ height, width: w });
+        const chart = createChart(containerRef.current, { ..._opts, layout: { ..._opts.layout, attributionLogo: false } });
         chartRef.current = chart;
 
         const lineSeries = chart.addSeries(LineSeries, {
@@ -133,7 +134,7 @@ export function PriceSeriesChart({ symbol, _currentPrice, height = 260, series }
             chartRef.current = null;
             lineSeriesRef.current = null;
         };
-    }, [symbol, height, series]);
+    }, [symbol, height]);
 
     // Update chart when data changes (new WebSocket ticks or series prop).
     useEffect(() => {

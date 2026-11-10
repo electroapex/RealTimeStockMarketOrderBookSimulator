@@ -9,6 +9,8 @@
 #include "config/Config.hpp"
 #include "database/config/DatabaseConfig.hpp"
 #include "database/connection/Database.hpp"
+#include "database/repositories/price_alert/PriceAlertRepository.hpp"
+#include "database/repositories/notification/NotificationRepository.hpp"
 #include "database/repositories/order/OrderRepository.hpp"
 #include "database/repositories/trade/TradeRepository.hpp"
 #include "market/MarketData.hpp"
@@ -49,6 +51,8 @@ private:
     database::Database db_;
     database::OrderRepository orderRepo_;
     database::TradeRepository tradeRepo_;
+    database::NotificationRepository notificationRepo_;
+    database::PriceAlertRepository priceAlertRepo_;
     matching::MatchingEngine engine_;
     websocket::WebSocketManager wsManager_;  // declared before marketData_: outlives its thread
     market::MarketDataService marketData_;

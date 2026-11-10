@@ -97,13 +97,12 @@ void MarketRoutes::registerRoutes(crow::SimpleApp& app, market::MarketDataServic
     });
 
     // Recent quote history, oldest first, for the price chart. Without a
-    // `timeframe`/`from`/`to` parameter this is byte-for-byte the old
-    // reference-price point series: simulated mode is prefilled from the
-    // deterministic model, historical mode is derived from closed candles.
+    // `timeframe`/`from`/`to` parameter this is the reference-price point
+    // series derived from closed historical candles.
     //
     // With `timeframe` (or a range), synthetic candles are returned instead:
     //   /api/market/history/BTC?timeframe=5m&from=...&to=...&limit=500
-    // Aggregation is backend-side; the one-minute CSV files are never rewritten.
+    // Aggregation is backend-side; the one-minute JSON files are never rewritten.
     CROW_ROUTE(app, "/api/market/history/<string>").methods("GET"_method)
     ([&marketData](const crow::request& req, const std::string& symbol) {
         if (!marketData.hasInstrument(symbol)) return error(404, "unknown symbol: " + symbol);
@@ -135,6 +134,9 @@ void MarketRoutes::registerRoutes(crow::SimpleApp& app, market::MarketDataServic
             return ok(std::move(data));
         }
 
+        if (marketData.status().mode == "loading") {
+            return error(503, "historical datasets are still loading; retry shortly");
+        }
         if (!marketData.historicalMode()) {
             return error(400, "historical candles require MARKET_DATA_MODE=historical with a valid dataset");
         }

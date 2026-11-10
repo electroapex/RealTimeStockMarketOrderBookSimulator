@@ -1,9 +1,8 @@
 import { useAppSelector } from '../../app/store/hooks';
 
 /**
- * Bottom status bar. Shown only when something is wrong or the data is not
- * live: backend/database unreachable, WebSocket reconnecting, a stale live
- * feed, or simulated prices (which must never pass for exchange data).
+ * Bottom status bar. Shown only when something is wrong: backend/database
+ * unreachable, WebSocket reconnecting, or no historical dataset available.
  */
 export function OfflineStatusBar() {
     const { backendOnline, database, status } = useAppSelector((s) => s.marketDataMode);
@@ -13,8 +12,7 @@ export function OfflineStatusBar() {
     if (backendOnline === false) message = 'BACKEND OFFLINE · showing the last data received';
     else if (database === 'unavailable') message = 'DATABASE UNAVAILABLE · orders cannot be placed right now';
     else if (socketStatus === 'disconnected') message = 'REAL-TIME FEED DISCONNECTED · reconnecting…';
-    else if (status?.mode === 'live' && status.stale) message = 'LIVE FEED STALE · the market-data provider has not updated recently';
-    else if (status?.mode === 'simulated') message = 'SIMULATED DATA · deterministic model, not real exchange prices';
+    else if (status?.mode === 'unavailable') message = 'NO HISTORICAL DATA · run market_data_ingestion to add datasets';
     if (!message) return null;
 
     return (

@@ -8,14 +8,17 @@ import { useState } from 'react';
 import { formatCurrency } from '../../utils/format';
 function withCumulativeTotals(levels) {
     let running = 0;
+    let runningValue = 0;
     return levels.map((l) => {
         running += l.quantity;
-        return { ...l, total: running };
+        runningValue += l.price * l.quantity;
+        return { ...l, total: running, totalValue: runningValue };
     });
 }
 function DepthRow({ level, maxTotal, side, onSelectPrice, }) {
     const depthPct = maxTotal > 0 ? (level.total / maxTotal) * 100 : 0;
     const isBuy = side === 'buy';
+    const value = level.price * level.quantity;
     return (<button type="button" onClick={() => onSelectPrice?.(level.price, side)} className={`group relative grid w-full grid-cols-3 items-center px-4 sm:px-6 py-2.5 sm:py-[10px] text-[13px] transition-all duration-200 focus:outline-none focus:ring-1 focus:ring-[var(--gold)]/30 ${isBuy ? 'hover:bg-[color-mix(in_srgb,var(--ok)_8%,transparent)]' : 'hover:bg-[color-mix(in_srgb,var(--bad)_8%,transparent)]'}`}>
       <span className="pointer-events-none absolute inset-y-0" style={{
             width: `${depthPct}%`,
@@ -29,10 +32,10 @@ function DepthRow({ level, maxTotal, side, onSelectPrice, }) {
         {formatCurrency(level.price)}
       </span>
       <span className="relative text-right tabular-nums text-[var(--mute)] text-[12.5px] sm:text-[13px]">
-        {level.quantity.toLocaleString()}
+        {formatCurrency(value)}
       </span>
       <span className="relative text-right tabular-nums text-[var(--ink-faint)] font-medium text-[12px] sm:text-[13px]">
-        {level.total.toLocaleString()}
+        {formatCurrency(level.totalValue ?? level.total * level.price)}
       </span>
     </button>);
 }
@@ -57,10 +60,10 @@ export function OrderBookDepth({ asks, bids, midPrice, limit, onSelectPrice, }) 
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 border-b border-[var(--line)] bg-[var(--bg2)] px-4 sm:px-6 py-3 text-[11px] font-bold uppercase tracking-wider text-[var(--gold2)]">
+      <div className="grid grid-cols-3 gap-2 border-b border-[var(--line)] bg-[var(--bg2)] px-4 sm:px-6 py-3 text-[11px] sm:text-[12px] font-bold uppercase tracking-wider text-[var(--gold2)]">
         <span>Price ($)</span>
-        <span className="text-right">Qty</span>
-        <span className="text-right">Total</span>
+        <span className="text-right">Value</span>
+        <span className="text-right">Cumulative</span>
       </div>
 
       {(mobileTab === 'all' || mobileTab === 'asks') && (<div aria-label="Asks">

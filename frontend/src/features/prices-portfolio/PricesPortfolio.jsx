@@ -131,7 +131,7 @@ export default function PricesPortfolio() {
                         <Card title="Holdings" description="Unrealized P&L updates with live prices">
                             <div className="overflow-x-auto">
                                 <table className="w-full text-[12px]">
-                                    <thead><tr className="text-left text-[var(--mute)]"><th className="py-2">Symbol</th><th>Qty</th><th>Avg price</th><th>Market price</th><th>Market value</th><th>Unrealized P&L</th></tr></thead>
+                                    <thead><tr className="text-left text-[var(--mute)]"><th className="py-2">Symbol</th><th>Qty</th><th>Entry price</th><th>TP</th><th>SL</th><th>Market price</th><th>Unrealized P&L</th></tr></thead>
                                     <tbody>
                                         {account.holdings.map((h) => {
                                             const live = stockBySymbol.get(h.symbol);
@@ -144,8 +144,9 @@ export default function PricesPortfolio() {
                                                     <td className="py-2 font-semibold">{h.symbol} <span className="text-[var(--mute)]">({h.currency})</span></td>
                                                     <td className="font-mono">{h.quantity}</td>
                                                     <td className="font-mono">{formatCurrency(h.avgPrice)}</td>
+                                                    <td className="font-mono">{h.takeProfit ? formatCurrency(h.takeProfit) : '—'}</td>
+                                                    <td className="font-mono">{h.stopLoss ? formatCurrency(h.stopLoss) : '—'}</td>
                                                     <td className="font-mono">{formatCurrency(livePrice)}</td>
-                                                    <td className="font-mono">{formatCurrency(liveMarketValue)}</td>
                                                     <td className={`font-mono ${(livePnl ?? 0) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(livePnl)}</td>
                                                 </tr>
                                             );

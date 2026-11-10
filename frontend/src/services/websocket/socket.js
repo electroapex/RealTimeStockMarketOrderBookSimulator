@@ -17,8 +17,7 @@ import { applyPriceUpdate } from '../../features/markets/marketSlice';
 import { orderUpdated } from '../../features/trading/tradingSlice';
 import { tradeExecuted } from '../../features/trading/tradesSlice';
 import { addNotification } from '../../features/notifications/notificationsSlice';
-import { simulationStatus } from '../../features/simulation/simulationSlice';
-import { setReplayStatus } from '../../features/replay/replaySlice';
+import { notificationCreated } from '../../features/notifications/notificationsSlice';
 import { alertTriggered, alertIsReached, selectAlertsIndex } from '../../features/alerts/alertsSlice';
 import { setConnectionStatus, recordEvent } from '../../features/realtime/realtimeSlice';
 import { Queue } from '../../dsa/data-structures/queue/Queue.js';
@@ -61,12 +60,26 @@ export function connectWebSocket(dispatch, onConnected, getState) {
                 timestamp: Date.parse(data.executedAt) || Date.now(),
                 read: false,
             }));
-        } else if (type === 'simulation.status') {
-            dispatch(simulationStatus(data));
         } else if (type === 'orderbook.update') {
             dispatch(setOrderBook(data));
         } else if (type === 'replay.status' || type.startsWith('replay.')) {
             dispatch(setReplayStatus(data));
+        } else if (type === 'portfolio.update') {
+            dispatch(setPortfolioAccount(data));
+        } else if (type === 'notification.created') {
+            dispatch(notificationCreated({
+                id: data.id,
+                title: data.title,
+                message: data.message,
+                category: data.category,
+                eventType: data.eventType,
+                relatedSymbol: data.relatedSymbol,
+                relatedTradeId: data.relatedTradeId,
+                isRead: data.isRead,
+                read: data.isRead,
+                timestamp: data.createdAtMs,
+                createdAtMs: data.createdAtMs,
+            }));
         }
     }
 
@@ -171,7 +184,21 @@ export function connectWebSocket(dispatch, onConnected, getState) {
 
     connect();
 
+    // Close the socket with a proper close frame when the page goes away.
+    // Without this the dev proxy can log EPIPE while writing to a socket whose
+    // browser tab no longer exists.
+    const closeOnPageHide = () => {
+        shouldReconnect = false;
+        if (retryTimer) clearTimeout(retryTimer);
+        if (!socket) return;
+        try { socket.close(1000, 'page unload'); } catch { /* ignore */ }
+    };
+    window.addEventListener('pagehide', closeOnPageHide);
+    window.addEventListener('beforeunload', closeOnPageHide);
+
     return () => {
+        window.removeEventListener('pagehide', closeOnPageHide);
+        window.removeEventListener('beforeunload', closeOnPageHide);
         shouldReconnect = false;
         if (retryTimer) clearTimeout(retryTimer);
         if (socket) {
