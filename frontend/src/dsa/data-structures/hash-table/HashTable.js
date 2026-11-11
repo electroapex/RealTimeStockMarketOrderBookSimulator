@@ -12,7 +12,7 @@
  *
  * Used in the application for:
  *   - O(1) average price-alert lookup by symbol on every quote tick
- *     (features/alerts/alertsSlice.js, consumed by services/websocket/socket.js)
+ *     (pages/alerts/alertsSlice.js, consumed by api/websocket/socket.js)
  */
 export class HashTable {
     buckets;

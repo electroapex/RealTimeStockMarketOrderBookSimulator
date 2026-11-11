@@ -96,41 +96,48 @@ matching::Outcome TradingService::place(const orderbook::Order& order, double cu
         return persist(r, e);
     }, result, error);
     if (outcome != matching::Outcome::Ok) {
-        notify(database::Database::defaultAccountId(), "trade", "order.rejected",
-               "Order Rejected", "Your " + order.side + " order for " + order.symbol +
-                   " was rejected: " + error, order.symbol, "");
+        if (order.source != "bot") {
+            notify(database::Database::defaultAccountId(), "trade", "order.rejected",
+                   "Order Rejected", "Your " + order.side + " order for " + order.symbol +
+                       " was rejected: " + error, order.symbol, "");
+        }
         return outcome;
     }
     publish(result);
 
-    // Order placed successfully.
-    notify(database::Database::defaultAccountId(), "trade", "order.placed",
-           "Order Placed", "Your " + order.side + " " + order.type + " order for " + order.symbol +
-               " has been placed.", order.symbol, result.order.id);
+    // Order placed successfully. Market-maker (bot) orders are silent.
+    if (order.source != "bot") {
+        notify(database::Database::defaultAccountId(), "trade", "order.placed",
+               "Order Placed", "Your " + order.side + " " + order.type + " order for " + order.symbol +
+                   " has been placed.", order.symbol, result.order.id);
+    }
 
-    // Trade executed notifications + balance change.
+    // Trade executed notifications + balance change. Market-maker (bot) orders
+    // are silent so they don't spam the notification centre.
     auto afterSnap = portfolio_.snapshot("USD", err);
     double currCash = afterSnap.cashBalance;
-    for (const auto& trade : result.trades) {
-        const bool isBuy = trade.takerSide == "buy";
-        notify(database::Database::defaultAccountId(), "trade",
-               isBuy ? "trade.executed.buy" : "trade.executed.sell",
-               isBuy ? "Buy Order Executed" : "Sell Order Executed",
-               "Your " + std::string(isBuy ? "BUY" : "SELL") + " order for " + trade.symbol +
-                   " has been executed at " + std::to_string(trade.price) + ".",
-               trade.symbol, trade.id);
-    }
-    if (!result.trades.empty()) {
-        double change = currCash - prevCash;
-        std::string reason = result.trades.front().takerSide == "buy" ? "BUY trade execution" : "SELL trade execution";
-        std::ostringstream msg;
-        msg << "Your account balance has been updated.\n"
-            << "Previous Balance: " << prevCash << "\n"
-            << "Current Balance: " << currCash << "\n"
-            << "Change: " << (change >= 0 ? "+" : "") << change << "\n"
-            << "Reason: " << reason;
-        notify(database::Database::defaultAccountId(), "account", "balance.updated",
-               "Account Balance Updated", msg.str(), result.trades.front().symbol, result.trades.front().id);
+    if (order.source != "bot") {
+        for (const auto& trade : result.trades) {
+            const bool isBuy = trade.takerSide == "buy";
+            notify(database::Database::defaultAccountId(), "trade",
+                   isBuy ? "trade.executed.buy" : "trade.executed.sell",
+                   isBuy ? "Buy Order Executed" : "Sell Order Executed",
+                   "Your " + std::string(isBuy ? "BUY" : "SELL") + " order for " + trade.symbol +
+                       " has been executed at " + std::to_string(trade.price) + ".",
+                   trade.symbol, trade.id);
+        }
+        if (!result.trades.empty()) {
+            double change = currCash - prevCash;
+            std::string reason = result.trades.front().takerSide == "buy" ? "BUY trade execution" : "SELL trade execution";
+            std::ostringstream msg;
+            msg << "Your account balance has been updated.\n"
+                << "Previous Balance: " << prevCash << "\n"
+                << "Current Balance: " << currCash << "\n"
+                << "Change: " << (change >= 0 ? "+" : "") << change << "\n"
+                << "Reason: " << reason;
+            notify(database::Database::defaultAccountId(), "account", "balance.updated",
+                   "Account Balance Updated", msg.str(), result.trades.front().symbol, result.trades.front().id);
+        }
     }
 
     // A trade is itself a price move, so it can reach a waiting stop order.
@@ -222,8 +229,10 @@ matching::Outcome TradingService::cancel(const std::string& id, matching::MatchR
     }, result, error);
     if (outcome == matching::Outcome::Ok) {
         publish(result);
-        notify(database::Database::defaultAccountId(), "trade", "order.cancelled",
-               "Order Cancelled", "Your order " + id + " has been cancelled.", result.order.symbol, "");
+        if (result.order.source != "bot") {
+            notify(database::Database::defaultAccountId(), "trade", "order.cancelled",
+                   "Order Cancelled", "Your order " + id + " has been cancelled.", result.order.symbol, "");
+        }
     }
     return outcome;
 }

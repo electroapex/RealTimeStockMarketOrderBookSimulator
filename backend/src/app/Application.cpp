@@ -52,8 +52,7 @@ Application::Application(const config::Config& cfg)
       marketData_(loadInstrumentsOrThrow(), market::loadMarketConfig(true)),
       fxService_(db_),
       portfolio_(db_, orderRepo_, notificationRepo_, marketData_, fxService_, wsManager_),
-      trading_(engine_, db_, orderRepo_, tradeRepo_, notificationRepo_, wsManager_, marketData_, portfolio_),
-      bots_(trading_, marketData_, wsManager_) {}
+      trading_(engine_, db_, orderRepo_, tradeRepo_, notificationRepo_, wsManager_, marketData_, portfolio_) {}
 
 bool Application::recoverState(std::string& error) {
     std::vector<orderbook::Order> open;
@@ -145,13 +144,14 @@ bool Application::run() {
                     bool hit = (a.direction == "above" && quote.price >= a.targetPrice) ||
                                (a.direction == "below" && quote.price <= a.targetPrice);
                     if (hit && !a.triggered) {
+                        // Latch: once triggered, an alert stays triggered until the
+                        // user explicitly re-arms it. Auto re-arming on every price
+                        // crossing caused repeated notifications.
                         priceAlertRepo_.updateTriggered(a.id, true, aerr);
                         std::ostringstream msg;
                         msg << a.symbol << " reached " << a.targetPrice << " (" << a.direction << ").";
                         trading_.notify(database::Database::defaultAccountId(), "watchlist", "price.alert",
                                        "Price Alert Triggered", msg.str(), a.symbol, "");
-                    } else if (!hit && a.triggered) {
-                        priceAlertRepo_.updateTriggered(a.id, false, aerr);
                     }
                 }
             }
@@ -163,7 +163,6 @@ bool Application::run() {
     registerRoutes();
     std::cout << "Server listening on " << config_.host() << ":" << config_.port() << "\n";
     app_.bindaddr(config_.host()).port(config_.port()).multithreaded().run();
-    bots_.stop();
     fxService_.stop();
     marketData_.stop();
     return true;
@@ -171,7 +170,7 @@ bool Application::run() {
 
 void Application::registerRoutes() {
     routes::HealthRoutes::registerRoutes(app_, db_, marketData_, wsManager_);
-    routes::OrderRoutes::registerRoutes(app_, engine_, db_, orderRepo_, tradeRepo_, marketData_, trading_, bots_);
+    routes::OrderRoutes::registerRoutes(app_, engine_, db_, orderRepo_, tradeRepo_, marketData_, trading_);
     routes::MarketRoutes::registerRoutes(app_, marketData_, tradeRepo_);
     routes::ReplayRoutes::registerRoutes(app_, marketData_);
     routes::PortfolioRoutes::registerRoutes(app_, portfolio_, fxService_, marketData_);

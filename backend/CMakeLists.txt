@@ -89,7 +89,6 @@ add_executable(stock_simulator
     src/trading/FxRateService.cpp
     src/routes/portfolio/PortfolioRoutes.cpp
     src/routes/notification/NotificationRoutes.cpp
-    src/simulation/LiquidityBots.cpp
 )
 
 # Default instrument list; INSTRUMENTS_FILE in the environment overrides it.

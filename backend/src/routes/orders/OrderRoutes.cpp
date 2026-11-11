@@ -73,8 +73,7 @@ void OrderRoutes::registerRoutes(crow::SimpleApp& app, matching::MatchingEngine&
                                  database::Database& db, database::OrderRepository& orderRepo,
                                  database::TradeRepository& tradeRepo,
                                  market::MarketDataService& marketData,
-                                 trading::TradingService& trading,
-                                 simulation::LiquidityBots& bots) {
+                                 trading::TradingService& trading) {
     // ---- Order book -------------------------------------------------------
 
     CROW_ROUTE(app, "/api/orderbook/<string>").methods("GET"_method)
@@ -296,28 +295,6 @@ void OrderRoutes::registerRoutes(crow::SimpleApp& app, matching::MatchingEngine&
         if (!tradeRepo.findById(id, trade, error)) return databaseFailure(error);
         if (!trade) return failure(404, "trade not found: " + id);
         return success(200, "trade retrieved", serialization::tradeToJson(*trade));
-    });
-
-    // ---- Opt-in liquidity bots --------------------------------------------
-
-    CROW_ROUTE(app, "/api/simulation/status").methods("GET"_method)
-    ([&bots]() { return success(200, "simulation status", bots.status()); });
-
-    CROW_ROUTE(app, "/api/simulation/start").methods("POST"_method)
-    ([&bots](const crow::request& req) {
-        int interval = 800;
-        auto body = crow::json::load(req.body);
-        if (body && body.has("intervalMs") && body["intervalMs"].t() == crow::json::type::Number) {
-            interval = static_cast<int>(body["intervalMs"].d());
-        }
-        bots.start(interval);
-        return success(200, "simulation started", bots.status());
-    });
-
-    CROW_ROUTE(app, "/api/simulation/stop").methods("POST"_method)
-    ([&bots]() {
-        bots.stop();
-        return success(200, "simulation stopped", bots.status());
     });
 
     // ---- Activity summary (no account model: see README) ------------------

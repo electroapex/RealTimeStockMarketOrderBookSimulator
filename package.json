@@ -4,7 +4,7 @@
   "private": true,
   "description": "Monorepo for the Real-Time Stock Market Order Book Simulator \u2014 a FinTech order-book and market-data simulator.",
   "scripts": {
-    "dev": "concurrently --names frontend,backend --prefix-colors blue,green \"npm run dev:frontend\" \"npm run dev:backend\"",
+    "dev": "node ./node_modules/concurrently/dist/bin/concurrently.js --names frontend,backend --prefix-colors blue,green \"npm run dev:frontend\" \"npm run dev:backend\"",
     "dev:frontend": "npm run dev --prefix frontend",
     "dev:backend": "bash -c 'set -a; [ -f .env ] && . ./.env; set +a; exec ./backend/build/stock_simulator'",
     "build:frontend": "npm run build --prefix frontend",

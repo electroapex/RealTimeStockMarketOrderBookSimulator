@@ -250,7 +250,6 @@ Envelope: `{ success, message, data }` or `{ success: false, error }`. Errors: 4
 | DELETE | `/api/orders/:id` | cancel an open order |
 | GET | `/api/trades` (`?symbol=`), `/api/trades/:id` | trades |
 | GET | `/api/trades/candles?symbol=&interval=` | OHLCV candles from stored trades |
-| GET/POST | `/api/simulation/status`, `/start`, `/stop` | opt-in liquidity bots (orders labelled `source=bot`) |
 | GET | `/api/portfolio`, `/api/portfolio/positions` | executed activity per instrument (no accounts) |
 | GET | `/api/market/status`, `/quotes`, `/instruments`, `/price/:symbol`, `/history/:symbol?limit=` | market data with source labels and rolling 48-hour quote history |
 | GET | `/api/market/history/:symbol?timeframe=&from=&to=&limit=` | historical candles aggregated to `timeframe` (1m/5m/15m/30m/1h/4h/1d), clipped to the current replay position; historical mode only |
@@ -263,7 +262,7 @@ Envelope: `{ success, message, data }` or `{ success: false, error }`. Errors: 4
 | POST | `/api/replay/speed` | set playback speed (`{"speed": N}`, N ∈ {1,2,5,10,30,60}) |
 | POST | `/api/replay/seek` | seek to `timestampMs` (`{"timestampMs": N}`); positions at last candle whose close ≤ t |
 
-WebSocket `/ws`: `{ type, eventId, timestamp, data }`; types `hello`, `market.price_update`, `order.update`, `trade.executed`, `orderbook.update`, `simulation.status`, `replay.started`, `replay.paused`, `replay.resumed`, `replay.stopped`, `replay.completed`, `replay.speed_changed`, `replay.position_updated`. Historical price events carry the virtual replay timestamp; trade/order events stay wall-clock. A new client receives an initial `replay.status` right after `hello`.
+WebSocket `/ws`: `{ type, eventId, timestamp, data }`; types `hello`, `market.price_update`, `order.update`, `trade.executed`, `orderbook.update`, `replay.started`, `replay.paused`, `replay.resumed`, `replay.stopped`, `replay.completed`, `replay.speed_changed`, `replay.position_updated`. Historical price events carry the virtual replay timestamp; trade/order events stay wall-clock. A new client receives an initial `replay.status` right after `hello`.
 
 ## Features beyond basic buy/sell
 

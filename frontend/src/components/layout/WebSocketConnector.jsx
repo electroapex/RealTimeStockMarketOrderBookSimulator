@@ -1,8 +1,8 @@
-import { useEffect } from 'react';
-import { useStore } from 'react-redux';
-import { useAppDispatch, useAppSelector } from '../../app/store/hooks';
-import { connectWebSocket } from '../../services/websocket/socket';
-import { loadInitialData } from '../../features/realtime/loadInitialData';
+import {useEffect} from 'react';
+import {useStore} from 'react-redux';
+import {useAppDispatch, useAppSelector} from '../../app/store/hooks';
+import {connectWebSocket} from '../../api/websocket/socket';
+import {loadInitialData} from '../../pages/realtime/loadInitialData';
 
 const RETRY_MS = 4000;
 
@@ -16,6 +16,7 @@ const RETRY_MS = 4000;
  */
 export function WebSocketConnector() {
     const dispatch = useAppDispatch();
+
     const store = useStore();
     const initialLoad = useAppSelector((s) => s.realtime.initialLoad);
 

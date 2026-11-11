@@ -5,7 +5,7 @@
  * depth bar. Levels are clickable to pre-fill an order at that price.
  */
 import { useState } from 'react';
-import { formatCurrency } from '../../utils/format';
+import { formatCurrency } from '../../utils/format/formatCurrency';
 function withCumulativeTotals(levels) {
     let running = 0;
     let runningValue = 0;

@@ -15,7 +15,6 @@
 #include "database/repositories/trade/TradeRepository.hpp"
 #include "market/MarketData.hpp"
 #include "matching/MatchingEngine.hpp"
-#include "simulation/LiquidityBots.hpp"
 #include "trading/FxRateService.hpp"
 #include "trading/PortfolioService.hpp"
 #include "trading/TradingService.hpp"
@@ -59,7 +58,6 @@ private:
     trading::FxRateService fxService_;
     trading::PortfolioService portfolio_;
     trading::TradingService trading_;
-    simulation::LiquidityBots bots_;
     crow::SimpleApp app_;
 };
 

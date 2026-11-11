@@ -13,7 +13,7 @@
  *
  * Used in the application for:
  *   - Ranking the top five gainers, losers and most-active instruments
- *     without sorting the whole market (features/markets/marketSlice.js)
+ *     without sorting the whole market (pages/markets/marketSlice.js)
  */
 export class Heap {
     data = [];

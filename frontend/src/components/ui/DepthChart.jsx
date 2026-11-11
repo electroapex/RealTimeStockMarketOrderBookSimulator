@@ -3,7 +3,7 @@
  * price. Bids accumulate from the best bid downwards, asks from the best ask
  * upwards, drawn as two step areas that meet at the spread.
  */
-import { formatCurrency } from '../../utils/format';
+import { formatCurrency } from '../../utils/format/formatCurrency';
 
 function cumulative(levels) {
     let total = 0;

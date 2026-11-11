@@ -18,61 +18,62 @@
  */
 import { useEffect, useRef } from 'react';
 import { useAppDispatch, useAppSelector } from '../../app/store/hooks';
-import { selectPriceHistory, fetchPriceHistory } from '../../features/markets/marketSlice';
+import { selectPriceHistory, fetchPriceHistory } from '../../pages/markets/marketSlice';
+import { selectTheme } from '../../pages/settings/preferencesSlice';
 import { createChart, LineSeries } from 'lightweight-charts';
 
-/** Read a CSS custom property from :root. */
-function getCssVar(name) {
-    return getComputedStyle(document.documentElement)
-        .getPropertyValue(name)
-        .trim() || undefined;
+/** Read a CSS custom property from a container element (React ref). */
+function getCssVar(name, container) {
+    const el = container;
+    if (!el) return undefined;
+    return getComputedStyle(el).getPropertyValue(name).trim() || undefined;
 }
 
 /** Build Lightweight Charts options from the current theme variables. */
-function chartOptions({ height, width }) {
+function chartOptions({ height, width, container }) {
     return {
         height,
         width,
         layout: {
-            background: { type: 'solid', color: getCssVar('--bg') || '#ffffff' },
-            textColor: getCssVar('--ink') || '#1e293b',
+            background: { type: 'solid', color: getCssVar('--bg', container) || '#ffffff' },
+            textColor: getCssVar('--ink', container) || '#1e293b',
             fontSize: 12,
             fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
         },
         grid: {
-            vertLines: { color: getCssVar('--line') || '#e2e8f0' },
-            horzLines: { color: getCssVar('--line') || '#e2e8f0' },
+            vertLines: { color: getCssVar('--line', container) || '#e2e8f0' },
+            horzLines: { color: getCssVar('--line', container) || '#e2e8f0' },
         },
         crosshair: {
             mode: 1,
             vertLine: {
-                color: getCssVar('--mute') || '#64748b',
+                color: getCssVar('--mute', container) || '#64748b',
                 style: 2,
                 width: 1,
                 labelVisible: true,
-                labelBackgroundColor: getCssVar('--mute') || '#64748b',
+                labelBackgroundColor: getCssVar('--mute', container) || '#64748b',
             },
             horzLine: {
-                color: getCssVar('--mute') || '#64748b',
+                color: getCssVar('--mute', container) || '#64748b',
                 style: 2,
                 width: 1,
                 labelVisible: true,
-                labelBackgroundColor: getCssVar('--mute') || '#64748b',
+                labelBackgroundColor: getCssVar('--mute', container) || '#64748b',
             },
         },
         rightPriceScale: {
             visible: true,
-            borderColor: getCssVar('--line') || '#e2e8f0',
+            borderColor: getCssVar('--line', container) || '#e2e8f0',
             scaleMargins: { top: 0.15, bottom: 0.15 },
         },
         leftPriceScale: {
             visible: true,
-            borderColor: getCssVar('--line') || '#e2e8f0',
+            borderColor: getCssVar('--line', container) || '#e2e8f0',
             scaleMargins: { top: 0.15, bottom: 0.15 },
         },
         timeScale: {
             visible: true,
-            borderColor: getCssVar('--line') || '#e2e8f0',
+            borderColor: getCssVar('--line', container) || '#e2e8f0',
             timeVisible: true,
             secondsVisible: false,
             rightOffset: 4,
@@ -91,6 +92,7 @@ export function PriceSeriesChart({ symbol, _currentPrice, height = 260, series }
     const chartRef = useRef(null);
     const lineSeriesRef = useRef(null);
     const ticks = useAppSelector(selectPriceHistory(symbol));
+    const theme = useAppSelector(selectTheme);
 
     // Create / recreate chart when symbol or height changes.
     useEffect(() => {
@@ -98,12 +100,12 @@ export function PriceSeriesChart({ symbol, _currentPrice, height = 260, series }
 
         // Lightweight Charts needs a definite container width at creation time.
         const w = containerRef.current.clientWidth || 300;
-        const _opts = chartOptions({ height, width: w });
+        const _opts = chartOptions({ height, width: w, container: containerRef.current });
         const chart = createChart(containerRef.current, { ..._opts, layout: { ..._opts.layout, attributionLogo: false } });
         chartRef.current = chart;
 
         const lineSeries = chart.addSeries(LineSeries, {
-            color: getCssVar('--ok') || '#0ea5e9',
+            color: getCssVar('--ok', containerRef.current) || '#0ea5e9',
             lineWidth: 2,
             priceFormat: { type: 'price', precision: 2 },
             lastValueVisible: true,
@@ -118,23 +120,25 @@ export function PriceSeriesChart({ symbol, _currentPrice, height = 260, series }
         });
         resizeObserver.observe(containerRef.current);
 
-        // Theme change watcher: re-apply colours when data-theme flips.
-        const themeObserver = new MutationObserver(() => {
-            chart.applyOptions(chartOptions({ height, width: containerRef.current.clientWidth || 300 }));
-            lineSeries.applyOptions({
-                color: getCssVar('--ok') || '#0ea5e9',
-            });
-        });
-        themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-
         return () => {
             resizeObserver.disconnect();
-            themeObserver.disconnect();
             chart.remove();
             chartRef.current = null;
             lineSeriesRef.current = null;
         };
     }, [symbol, height]);
+
+    // Re-apply colours when the theme changes (React-driven, no DOM observer).
+    useEffect(() => {
+        const chart = chartRef.current;
+        const lineSeries = lineSeriesRef.current;
+        if (!chart || !containerRef.current) return;
+        const w = containerRef.current.clientWidth || 300;
+        chart.applyOptions(chartOptions({ height, width: w, container: containerRef.current }));
+        lineSeries?.applyOptions({
+            color: getCssVar('--ok', containerRef.current) || '#0ea5e9',
+        });
+    }, [theme, height]);
 
     // Update chart when data changes (new WebSocket ticks or series prop).
     useEffect(() => {

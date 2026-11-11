@@ -12,7 +12,7 @@
  *
  * Used in the application for:
  *   - Aggregating duplicate price levels and returning them in sorted order
- *     for the frontend order book (features/order-book/orderBookSlice.js)
+ *     for the frontend order book (pages/order-book/orderBookSlice.js)
  *   - Searching for an existing price level before merging quantity
  */
 export class BinarySearchTree {

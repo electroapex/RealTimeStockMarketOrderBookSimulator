@@ -14,12 +14,14 @@
 
 namespace routes {
 
-/** @brief Registers GET /api/health (service, database and market-data status). */
+/**
+ * @brief Registers GET /api/health (service, database and market-data status).
+ */
 class HealthRoutes {
 public:
-    static void registerRoutes(crow::SimpleApp& app, database::Database& db,
-                               market::MarketDataService& marketData,
-                               websocket::WebSocketManager& wsManager);
+  static void registerRoutes(crow::SimpleApp &app, database::Database &db,
+                             market::MarketDataService &marketData,
+                             websocket::WebSocketManager &wsManager);
 };
 
-}  // namespace routes
+} // namespace routes

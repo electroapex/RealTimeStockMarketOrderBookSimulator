@@ -1,7 +1,7 @@
 /**
  * Binary search on a sorted array.
  *
- * Used by features/markets/marketSlice.js (selectStockBySymbol) for O(log n)
+ * Used by pages/markets/marketSlice.js (selectStockBySymbol) for O(log n)
  * symbol lookup after the instrument list has been sorted by symbol.
  *
  * @param {Array} items Sorted array.

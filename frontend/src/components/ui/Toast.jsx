@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { useAppSelector, useAppDispatch } from '../../app/store/hooks';
-import { selectAllNotifications, removeNotification, } from '../../features/notifications/notificationsSlice';
+import { selectAllNotifications, removeNotification, } from '../../pages/notifications/notificationsSlice';
 import gsap from 'gsap';
 const typeStyles = {
     success: 'text-[var(--ok)]',

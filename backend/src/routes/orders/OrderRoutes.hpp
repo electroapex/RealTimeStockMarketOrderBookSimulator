@@ -11,7 +11,6 @@
 #include "database/repositories/trade/TradeRepository.hpp"
 #include "market/MarketData.hpp"
 #include "matching/MatchingEngine.hpp"
-#include "simulation/LiquidityBots.hpp"
 #include "trading/TradingService.hpp"
 #include "websocket/WebSocketManager.hpp"
 
@@ -33,8 +32,7 @@ public:
                                database::Database& db, database::OrderRepository& orderRepo,
                                database::TradeRepository& tradeRepo,
                                market::MarketDataService& marketData,
-                               trading::TradingService& trading,
-                               simulation::LiquidityBots& bots);
+                               trading::TradingService& trading);
 };
 
 }  // namespace routes

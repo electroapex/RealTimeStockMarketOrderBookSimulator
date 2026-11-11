@@ -215,17 +215,8 @@ const candles = await call('GET', `/trades/candles?symbol=${AS}&interval=60`);
 check('candles endpoint returns OHLCV', candles.status === 200 && candles.data.candles.length > 0 && candles.data.candles.every((c) => c.high >= Math.max(c.open, c.close) && c.low <= Math.min(c.open, c.close) && c.volume > 0), JSON.stringify(candles.data).slice(0, 200));
 check('candle interval validated', (await call('GET', `/trades/candles?symbol=${AS}&interval=1`)).status === 400);
 
-console.log('  liquidity bots');
-const simBefore = (await call('GET', '/simulation/status')).data;
-check('bots are off by default', simBefore.running === false);
-const simOn = await call('POST', '/simulation/start', { intervalMs: 300 });
-check('bots start on request', simOn.data.running === true);
-await sleep(2500);
-await call('POST', '/simulation/stop');
-const simOff = (await call('GET', '/simulation/status')).data;
-check('bots stop on request and placed orders', simOff.running === false && simOff.ordersPlaced > 0, JSON.stringify(simOff));
-const allOrders = (await call('GET', '/orders?limit=200')).data;
-check('bot orders are labelled source=bot', allOrders.some((o) => o.source === 'bot') && allOrders.filter((o) => cleanup.includes(o.id)).every((o) => o.source === 'user'));
+const allOrders = (await call('GET', `/orders?limit=200`)).data;
+check('user orders are labelled source=user', allOrders.filter((o) => cleanup.includes(o.id)).every((o) => o.source === 'user'));
 for (const id of cleanup) await call('DELETE', `/orders/${id}`);
 
 socket.close();

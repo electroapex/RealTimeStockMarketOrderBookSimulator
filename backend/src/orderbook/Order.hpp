@@ -40,7 +40,7 @@ struct Order {
     double takeProfit = 0.0;     ///< optional take-profit price for the position; 0 = none
     double stopLoss = 0.0;       ///< optional stop-loss price for the position; 0 = none
     bool triggered = false;      ///< a stop order that has been activated
-    std::string source = "user"; ///< "user" or "bot" (liquidity simulation)
+    std::string source = "user"; ///< "user" or "bot" (market maker)
     int quantity = 0;
     int filled = 0;
     double executedValue = 0.0;

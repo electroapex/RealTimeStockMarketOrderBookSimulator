@@ -12,6 +12,7 @@ void HealthRoutes::registerRoutes(crow::SimpleApp& app, database::Database& db,
                                   market::MarketDataService& marketData,
                                   websocket::WebSocketManager& wsManager) {
     CROW_ROUTE(app, "/api/health").methods("GET"_method)
+
     ([&db, &marketData, &wsManager]() {
         std::string error;
         bool dbUp = db.ensureConnected(error);

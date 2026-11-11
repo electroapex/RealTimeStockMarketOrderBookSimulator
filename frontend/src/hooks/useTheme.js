@@ -7,15 +7,18 @@
  */
 import { useEffect, useCallback } from 'react';
 import { useAppDispatch, useAppSelector } from '../app/store/hooks';
-import { selectTheme, setTheme as setThemeAction, THEME_STORAGE_KEY } from '../features/settings/preferencesSlice';
+import { selectTheme, setTheme as setThemeAction } from '../pages/settings/preferencesSlice';
+import { THEME_STORAGE_KEY } from '../pages/settings/utils/preferencesUtils.js';
 
 export function useTheme() {
     const dispatch = useAppDispatch();
     const theme = useAppSelector(selectTheme);
 
     useEffect(() => {
-        document.documentElement.setAttribute('data-theme', theme);
+        // Apply the theme to <html> so the CSS variables (defined on :root and
+        // [data-theme="light"]) cascade to every element, including <body>.
         try {
+            document.documentElement.setAttribute('data-theme', theme);
             localStorage.setItem(THEME_STORAGE_KEY, theme);
         }
         catch {
