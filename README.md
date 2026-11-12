@@ -252,7 +252,7 @@ Envelope: `{ success, message, data }` or `{ success: false, error }`. Errors: 4
 | GET | `/api/trades/candles?symbol=&interval=` | OHLCV candles from stored trades |
 | GET | `/api/portfolio`, `/api/portfolio/positions` | executed activity per instrument |
 | GET | `/api/portfolio/account?display=` | demo account snapshot: cash, holdings, `totalUnrealizedPnl`, `realizedPnl`, `netDeposits`, `totalPnl`, FX-stale flag |
-| GET | `/api/portfolio/pnl-history?limit=` | realized-P&L events (sells only) with summary: net, gross profit/loss, wins/losses |
+| GET | `/api/portfolio/pnl-history?limit=` | realized-P&L events (sells only) with all-time summary: net, gross profit/loss, win rate, best/worst trade, avg win/loss, profit factor, plus a per-symbol breakdown |
 | POST | `/api/portfolio/funds` | add virtual funds to the demo account (`{"amount": N}`) |
 | GET | `/api/market/status`, `/quotes`, `/instruments`, `/price/:symbol`, `/history/:symbol?limit=` | market data with source labels and rolling 48-hour quote history |
 | GET | `/api/market/history/:symbol?timeframe=&from=&to=&limit=` | historical candles aggregated to `timeframe` (1m/5m/15m/30m/1h/4h/1d), clipped to the current replay position; historical mode only |

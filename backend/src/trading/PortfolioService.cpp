@@ -200,17 +200,73 @@ PortfolioSnapshot PortfolioService::snapshot(const std::string& displayCurrency,
     return snap;
 }
 
-std::vector<PnlEntry> PortfolioService::pnlHistory(int limit, std::string& error) {
+PnlReport PortfolioService::pnlReport(int limit, std::string& error) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (limit <= 0 || limit > 1000) limit = 200;
-    std::vector<PnlEntry> entries;
+    PnlReport report;
+
+    // All-time statistics over every sell, independent of the page size.
+    std::vector<database::Row> stats;
+    db_.query("SELECT COUNT(*), "
+              "COALESCE(SUM(realized_pnl), 0), "
+              "COALESCE(SUM(CASE WHEN realized_pnl > 0 THEN realized_pnl ELSE 0 END), 0), "
+              "COALESCE(SUM(CASE WHEN realized_pnl < 0 THEN realized_pnl ELSE 0 END), 0), "
+              "COALESCE(SUM(realized_pnl > 0), 0), "
+              "COALESCE(SUM(realized_pnl < 0), 0), "
+              "COALESCE(SUM(realized_pnl = 0), 0), "
+              "COALESCE(AVG(CASE WHEN realized_pnl > 0 THEN realized_pnl END), 0), "
+              "COALESCE(AVG(CASE WHEN realized_pnl < 0 THEN realized_pnl END), 0), "
+              "COALESCE(MAX(realized_pnl), 0), "
+              "COALESCE(MIN(realized_pnl), 0) "
+              "FROM portfolio_transactions WHERE account_id = 1 AND side = 'sell'",
+              stats, error);
+    if (!error.empty()) return report;
+    if (!stats.empty()) {
+        const auto& s = stats[0];
+        auto& sum = report.summary;
+        sum.closedTrades = static_cast<int>(std::stoll(s[0]));
+        sum.realizedPnl = std::stod(s[1]);
+        sum.grossProfit = std::stod(s[2]);
+        sum.grossLoss = std::stod(s[3]);
+        sum.wins = static_cast<int>(std::stoll(s[4]));
+        sum.losses = static_cast<int>(std::stoll(s[5]));
+        sum.flat = static_cast<int>(std::stoll(s[6]));
+        sum.avgWin = std::stod(s[7]);
+        sum.avgLoss = std::stod(s[8]);
+        sum.bestTrade = std::stod(s[9]);
+        sum.worstTrade = std::stod(s[10]);
+        // Break-even sells are not wins or losses, so they stay out of the rate.
+        const int decided = sum.wins + sum.losses;
+        sum.winRate = decided > 0 ? (static_cast<double>(sum.wins) / decided) * 100.0 : 0.0;
+        sum.profitFactor = sum.grossLoss < 0 ? sum.grossProfit / (-sum.grossLoss) : 0.0;
+    }
+
+    // Per-symbol breakdown, best performer first.
+    std::vector<database::Row> symbolRows;
+    db_.query("SELECT symbol, COUNT(*), COALESCE(SUM(realized_pnl), 0), "
+              "COALESCE(SUM(realized_pnl > 0), 0), COALESCE(SUM(realized_pnl < 0), 0) "
+              "FROM portfolio_transactions WHERE account_id = 1 AND side = 'sell' "
+              "GROUP BY symbol ORDER BY SUM(realized_pnl) DESC, symbol ASC",
+              symbolRows, error);
+    if (!error.empty()) return report;
+    for (const auto& r : symbolRows) {
+        PnlSymbol sym;
+        sym.symbol = r[0];
+        sym.sells = static_cast<int>(std::stoll(r[1]));
+        sym.realizedPnl = std::stod(r[2]);
+        sym.wins = static_cast<int>(std::stoll(r[3]));
+        sym.losses = static_cast<int>(std::stoll(r[4]));
+        report.symbols.push_back(std::move(sym));
+    }
+
+    // Recent events, newest first.
     std::vector<database::Row> rows;
     db_.query("SELECT id, symbol, side, quantity, price, realized_pnl, currency, "
               "CAST(ROUND(UNIX_TIMESTAMP(executed_at) * 1000) AS SIGNED) "
               "FROM portfolio_transactions WHERE account_id = 1 AND side = 'sell' "
               "ORDER BY executed_at DESC, id DESC LIMIT " + std::to_string(limit),
               rows, error);
-    if (!error.empty()) return entries;
+    if (!error.empty()) return report;
     for (const auto& r : rows) {
         PnlEntry entry;
         entry.id = r[0];
@@ -221,9 +277,9 @@ std::vector<PnlEntry> PortfolioService::pnlHistory(int limit, std::string& error
         entry.realizedPnl = std::stod(r[5]);
         entry.currency = r[6];
         entry.executedAtMs = std::stoll(r[7]);
-        entries.push_back(std::move(entry));
+        report.entries.push_back(std::move(entry));
     }
-    return entries;
+    return report;
 }
 
 void PortfolioService::refresh() {

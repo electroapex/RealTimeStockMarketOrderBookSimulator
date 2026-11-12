@@ -84,17 +84,11 @@ void PortfolioRoutes::registerRoutes(crow::SimpleApp& app, trading::PortfolioSer
             try { limit = std::stoi(limitParam); } catch (...) { limit = 200; }
         }
         std::string error;
-        auto entries = portfolio.pnlHistory(limit, error);
+        auto report = portfolio.pnlReport(limit, error);
         if (!error.empty()) return jsonErr(503, error);
 
-        double total = 0.0, grossProfit = 0.0, grossLoss = 0.0;
-        int wins = 0, losses = 0, flat = 0;
         crow::json::wvalue::list list;
-        for (const auto& e : entries) {
-            total += e.realizedPnl;
-            if (e.realizedPnl > 0) { wins++; grossProfit += e.realizedPnl; }
-            else if (e.realizedPnl < 0) { losses++; grossLoss += e.realizedPnl; }
-            else { flat++; }
+        for (const auto& e : report.entries) {
             crow::json::wvalue item;
             item["id"] = e.id;
             item["symbol"] = e.symbol;
@@ -107,17 +101,35 @@ void PortfolioRoutes::registerRoutes(crow::SimpleApp& app, trading::PortfolioSer
             item["executedAt"] = util::toIso8601(e.executedAtMs);
             list.push_back(std::move(item));
         }
+        crow::json::wvalue::list symbolList;
+        for (const auto& s : report.symbols) {
+            crow::json::wvalue item;
+            item["symbol"] = s.symbol;
+            item["sells"] = s.sells;
+            item["wins"] = s.wins;
+            item["losses"] = s.losses;
+            item["realizedPnl"] = s.realizedPnl;
+            symbolList.push_back(std::move(item));
+        }
         crow::json::wvalue data;
         data["entries"] = crow::json::wvalue(std::move(list));
+        data["symbols"] = crow::json::wvalue(std::move(symbolList));
         crow::json::wvalue summary;
         summary["accountCurrency"] = "USD";
-        summary["realizedPnl"] = total;
-        summary["wins"] = wins;
-        summary["losses"] = losses;
-        summary["flat"] = flat;
-        summary["closedTrades"] = static_cast<int>(entries.size());
-        summary["grossProfit"] = grossProfit;
-        summary["grossLoss"] = grossLoss;
+        summary["realizedPnl"] = report.summary.realizedPnl;
+        summary["wins"] = report.summary.wins;
+        summary["losses"] = report.summary.losses;
+        summary["flat"] = report.summary.flat;
+        summary["closedTrades"] = report.summary.closedTrades;
+        summary["winRate"] = report.summary.winRate;
+        summary["hasDecidedTrades"] = (report.summary.wins + report.summary.losses) > 0;
+        summary["grossProfit"] = report.summary.grossProfit;
+        summary["grossLoss"] = report.summary.grossLoss;
+        summary["avgWin"] = report.summary.avgWin;
+        summary["avgLoss"] = report.summary.avgLoss;
+        summary["bestTrade"] = report.summary.bestTrade;
+        summary["worstTrade"] = report.summary.worstTrade;
+        summary["profitFactor"] = report.summary.profitFactor;
         data["summary"] = std::move(summary);
         return jsonOk(std::move(data));
     });

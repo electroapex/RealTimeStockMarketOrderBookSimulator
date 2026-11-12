@@ -106,16 +106,34 @@ export default function PricesPortfolio() {
 
     const pnlEntries = pnl?.entries ?? [];
     const pnlSummary = pnl?.summary ?? {};
+    const pnlSymbols = pnl?.symbols ?? [];
+    const totalRealized = Number(pnlSummary.realizedPnl ?? 0);
+    // entries arrive newest-first; cumulative for a row = total realized minus
+    // the P&L of every sell newer than it (so the window stays correct even
+    // when the table is truncated to the most recent 200 sells).
     const cumulativeById = new Map();
-    let runningPnl = 0;
-    [...pnlEntries].reverse().forEach((entry) => {
-        runningPnl += Number(entry.realizedPnl) || 0;
-        cumulativeById.set(entry.id, runningPnl);
+    let newerPnl = 0;
+    pnlEntries.forEach((entry) => {
+        cumulativeById.set(entry.id, totalRealized - newerPnl);
+        newerPnl += Number(entry.realizedPnl) || 0;
     });
-    const winRate = pnlSummary.closedTrades
-        ? (Number(pnlSummary.wins || 0) / Number(pnlSummary.closedTrades)) * 100
+    const wins = Number(pnlSummary.wins || 0);
+    const losses = Number(pnlSummary.losses || 0);
+    const flat = Number(pnlSummary.flat || 0);
+    const decided = wins + losses;
+    const winRate = decided > 0
+        ? Number(pnlSummary.winRate ?? (wins / decided) * 100)
         : 0;
+    const profitFactor = Number(pnlSummary.profitFactor ?? 0);
+    const hasLosses = Number(pnlSummary.grossLoss ?? 0) < 0;
+    const profitFactorLabel = hasLosses
+        ? profitFactor.toFixed(2)
+        : (Number(pnlSummary.grossProfit ?? 0) > 0 ? '∞' : '—');
     const holdingsValue = (account?.holdings || []).reduce((sum, h) => sum + Number(h.marketValue || 0), 0);
+    const maxSymbolPnl = pnlSymbols.reduce(
+        (max, s) => Math.max(max, Math.abs(Number(s.realizedPnl) || 0)),
+        0
+    );
 
     return (
         <div className="space-y-6">
@@ -224,16 +242,22 @@ export default function PricesPortfolio() {
                             </div>
                             <div className="rounded-xl border border-[var(--line)] bg-[var(--bg2)] p-4">
                                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mute)]">Win rate</p>
-                                <p className="mt-1 font-mono text-[18px] font-bold tabular-nums text-[var(--ink)]">{winRate.toFixed(1)}%</p>
-                                <p className="mt-1 text-[11px] text-[var(--mute)]">{pnlSummary.wins || 0} wins / {pnlSummary.losses || 0} losses</p>
+                                <div className="mt-1 flex items-baseline gap-2">
+                                    <p className="font-mono text-[18px] font-bold tabular-nums text-[var(--ink)]">{winRate.toFixed(1)}%</p>
+                                    <p className="text-[11px] text-[var(--mute)]">of {decided} decided</p>
+                                </div>
+                                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--card2)]">
+                                    <div className="h-full bg-[var(--ok)] transition-all" style={{ width: `${Math.min(100, Math.max(0, winRate))}%` }} />
+                                </div>
+                                <p className="mt-1 text-[11px] text-[var(--mute)]">{wins} wins · {losses} losses · {flat} break-even</p>
                             </div>
                             <div className="rounded-xl border border-[var(--line)] bg-[var(--bg2)] p-4">
                                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mute)]">Closed sells</p>
                                 <p className="mt-1 font-mono text-[18px] font-bold tabular-nums text-[var(--ink)]">{pnlSummary.closedTrades || 0}</p>
-                                <p className="mt-1 text-[11px] text-[var(--mute)]">{pnlSummary.flat || 0} break-even</p>
+                                <p className="mt-1 text-[11px] text-[var(--mute)]">{wins} won · {losses} lost · {flat} flat</p>
                             </div>
                         </div>
-                        <div className="mt-4 grid gap-2 text-[12px] sm:grid-cols-3">
+                        <div className="mt-4 grid gap-2 text-[12px] sm:grid-cols-2 lg:grid-cols-4">
                             <div className="flex items-center justify-between rounded-lg border border-[var(--line)] px-3 py-2">
                                 <span className="text-[var(--mute)]">Gross profit</span>
                                 <span className="font-mono tabular-nums text-[var(--ok)]">{formatCurrency(pnlSummary.grossProfit ?? 0)}</span>
@@ -243,10 +267,76 @@ export default function PricesPortfolio() {
                                 <span className="font-mono tabular-nums text-[var(--bad)]">{formatCurrency(pnlSummary.grossLoss ?? 0)}</span>
                             </div>
                             <div className="flex items-center justify-between rounded-lg border border-[var(--line)] px-3 py-2">
+                                <span className="text-[var(--mute)]">Avg win / avg loss</span>
+                                <span className="font-mono tabular-nums text-[var(--ink)]">{formatCurrency(pnlSummary.avgWin ?? 0)} / {formatCurrency(pnlSummary.avgLoss ?? 0)}</span>
+                            </div>
+                            <div className="flex items-center justify-between rounded-lg border border-[var(--line)] px-3 py-2">
+                                <span className="text-[var(--mute)]">Profit factor</span>
+                                <span className="font-mono tabular-nums text-[var(--ink)]">{profitFactorLabel}</span>
+                            </div>
+                            <div className="flex items-center justify-between rounded-lg border border-[var(--line)] px-3 py-2">
+                                <span className="text-[var(--mute)]">Best trade</span>
+                                <span className="font-mono tabular-nums text-[var(--ok)]">{formatCurrency(pnlSummary.bestTrade ?? 0)}</span>
+                            </div>
+                            <div className="flex items-center justify-between rounded-lg border border-[var(--line)] px-3 py-2">
+                                <span className="text-[var(--mute)]">Worst trade</span>
+                                <span className="font-mono tabular-nums text-[var(--bad)]">{formatCurrency(pnlSummary.worstTrade ?? 0)}</span>
+                            </div>
+                            <div className="flex items-center justify-between rounded-lg border border-[var(--line)] px-3 py-2">
                                 <span className="text-[var(--mute)]">Net realized</span>
                                 <span className={`font-mono tabular-nums ${(pnlSummary.realizedPnl ?? 0) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(pnlSummary.realizedPnl ?? 0)}</span>
                             </div>
+                            <div className="flex items-center justify-between rounded-lg border border-[var(--line)] px-3 py-2">
+                                <span className="text-[var(--mute)]">Unrealized + realized</span>
+                                <span className={`font-mono tabular-nums ${(totalRealized + (account?.totalUnrealizedPnl ?? 0)) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(totalRealized + (account?.totalUnrealizedPnl ?? 0))}</span>
+                            </div>
                         </div>
+                    </Card>
+
+                    <Card
+                        title="Realized P&L by symbol"
+                        description="All-time realized P&L grouped by instrument, best performer first."
+                    >
+                        {pnlSymbols.length === 0 ? (
+                            <EmptyState
+                                title="No realized P&L yet"
+                                description="Sell part or all of a position to book a realized profit or loss."
+                            />
+                        ) : (
+                            <div className="space-y-2">
+                                {pnlSymbols.map((s) => {
+                                    const value = Number(s.realizedPnl) || 0;
+                                    const width = maxSymbolPnl > 0
+                                        ? Math.min(100, (Math.abs(value) / maxSymbolPnl) * 100)
+                                        : 0;
+                                    const decided = Number(s.wins || 0) + Number(s.losses || 0);
+                                    const symWinRate = decided > 0
+                                        ? (Number(s.wins || 0) / decided) * 100
+                                        : 0;
+                                    return (
+                                        <div key={s.symbol} className="rounded-xl border border-[var(--line)] bg-[var(--bg2)] p-3">
+                                            <div className="flex items-center justify-between gap-3">
+                                                <div className="min-w-0">
+                                                    <p className="text-[13px] font-semibold text-[var(--ink)]">{s.symbol}</p>
+                                                    <p className="text-[11px] text-[var(--mute)]">
+                                                        {s.sells} sell{s.sells === 1 ? '' : 's'} · {s.wins} won · {s.losses} lost · {symWinRate.toFixed(0)}% win rate
+                                                    </p>
+                                                </div>
+                                                <p className={`font-mono font-bold tabular-nums ${value >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>
+                                                    {formatCurrency(value)}
+                                                </p>
+                                            </div>
+                                            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--card2)]">
+                                                <div
+                                                    className={`h-full ${value >= 0 ? 'bg-[var(--ok)]' : 'bg-[var(--bad)]'}`}
+                                                    style={{ width: `${width}%` }}
+                                                />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </Card>
 
                     <Card
@@ -280,7 +370,7 @@ export default function PricesPortfolio() {
                                         <tr className="text-left text-[var(--mute)]">
                                             <th className="py-2 pr-4">Time</th>
                                             <th className="pr-4">Symbol</th>
-                                            <th className="pr-4">Side</th>
+                                            <th className="pr-4">Result</th>
                                             <th className="pr-4 text-right">Qty</th>
                                             <th className="pr-4 text-right">Exit price</th>
                                             <th className="pr-4 text-right">Realized P&L</th>
@@ -291,11 +381,19 @@ export default function PricesPortfolio() {
                                         {pnlEntries.map((entry) => {
                                             const pnlValue = Number(entry.realizedPnl) || 0;
                                             const cumulative = cumulativeById.get(entry.id) ?? 0;
+                                            const result = pnlValue > 0 ? 'Win' : pnlValue < 0 ? 'Loss' : 'Flat';
+                                            const resultClass = pnlValue > 0
+                                                ? 'bg-[var(--ok)]/15 text-[var(--ok)]'
+                                                : pnlValue < 0
+                                                    ? 'bg-[var(--bad)]/15 text-[var(--bad)]'
+                                                    : 'bg-[var(--card2)] text-[var(--mute)]';
                                             return (
                                                 <tr key={entry.id} className="border-t border-[var(--line)]">
                                                     <td className="py-2 pr-4 font-mono text-[var(--mute)]">{formatDateTime(entry.executedAt)}</td>
                                                     <td className="pr-4 font-semibold text-[var(--ink)]">{entry.symbol}</td>
-                                                    <td className="pr-4 capitalize text-[var(--mute)]">{entry.side}</td>
+                                                    <td className="pr-4">
+                                                        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${resultClass}`}>{result}</span>
+                                                    </td>
                                                     <td className="pr-4 text-right font-mono tabular-nums text-[var(--ink)]">{Number(entry.quantity).toLocaleString()}</td>
                                                     <td className="pr-4 text-right font-mono tabular-nums text-[var(--ink)]">{formatCurrency(entry.price)}</td>
                                                     <td className={`pr-4 text-right font-mono font-semibold tabular-nums ${pnlValue >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(pnlValue)}</td>
