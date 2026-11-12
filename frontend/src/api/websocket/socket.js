@@ -17,6 +17,8 @@ import { applyPriceUpdate } from '../../pages/markets/marketSlice';
 import { orderUpdated } from '../../pages/trading/trading/tradingSlice';
 import { tradeExecuted } from '../../pages/trading/trading/tradesSlice';
 import { notificationCreated } from '../../pages/notifications/notificationsSlice';
+import { setPortfolioAccount } from '../../pages/portfolio/portfolioAccountSlice';
+import { setReplayStatus } from '../../pages/replay/replaySlice';
 import { alertTriggered } from '../../pages/alerts/alertsSlice';
 import { alertIsReached } from '../../pages/alerts/utils/alertsUtils.js';
 import { selectAlertsIndex } from '../../pages/alerts/utils/alertsSelectors.js';
@@ -162,8 +164,10 @@ export function connectWebSocket(dispatch, onConnected, getState) {
         };
 
         socket.onerror = () => {
-            // onclose follows and schedules the retry.
-            socket.close();
+            // A failed handshake already leads to onclose, which schedules the
+            // retry. Calling close() while CONNECTING only logs the browser's
+            // "closed before the connection is established" warning.
+            if (socket.readyState === WebSocket.OPEN) socket.close();
         };
     }
 
@@ -172,11 +176,24 @@ export function connectWebSocket(dispatch, onConnected, getState) {
     // Close the socket with a proper close frame when the page goes away.
     // Without this the dev proxy can log EPIPE while writing to a socket whose
     // browser tab no longer exists.
+    const closeQuietly = (target, reason) => {
+        if (!target) return;
+        if (target.readyState === 0) {
+            // Closing a socket that is still CONNECTING makes the browser log
+            // "closed before the connection is established". Let the handshake
+            // finish, then close it; nobody is listening for its events.
+            target.onopen = () => {
+                try { target.close(1000, reason); } catch { /* ignore */ }
+            };
+            return;
+        }
+        try { target.close(1000, reason); } catch { /* ignore */ }
+    };
+
     const closeOnPageHide = () => {
         shouldReconnect = false;
         if (retryTimer) clearTimeout(retryTimer);
-        if (!socket) return;
-        try { socket.close(1000, 'page unload'); } catch { /* ignore */ }
+        closeQuietly(socket, 'page unload');
     };
     window.addEventListener('pagehide', closeOnPageHide);
     window.addEventListener('beforeunload', closeOnPageHide);
@@ -189,11 +206,10 @@ export function connectWebSocket(dispatch, onConnected, getState) {
         if (socket) {
             // Avoid "closed before established" console noise during fast
             // mount/unmount (React StrictMode) or when the backend is down.
-            socket.onopen = null;
             socket.onmessage = null;
             socket.onclose = null;
             socket.onerror = null;
-            try { socket.close(); } catch { /* ignore */ }
+            closeQuietly(socket, 'unmounted');
         }
     };
 }

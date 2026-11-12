@@ -250,7 +250,10 @@ Envelope: `{ success, message, data }` or `{ success: false, error }`. Errors: 4
 | DELETE | `/api/orders/:id` | cancel an open order |
 | GET | `/api/trades` (`?symbol=`), `/api/trades/:id` | trades |
 | GET | `/api/trades/candles?symbol=&interval=` | OHLCV candles from stored trades |
-| GET | `/api/portfolio`, `/api/portfolio/positions` | executed activity per instrument (no accounts) |
+| GET | `/api/portfolio`, `/api/portfolio/positions` | executed activity per instrument |
+| GET | `/api/portfolio/account?display=` | demo account snapshot: cash, holdings, `totalUnrealizedPnl`, `realizedPnl`, `netDeposits`, `totalPnl`, FX-stale flag |
+| GET | `/api/portfolio/pnl-history?limit=` | realized-P&L events (sells only) with summary: net, gross profit/loss, wins/losses |
+| POST | `/api/portfolio/funds` | add virtual funds to the demo account (`{"amount": N}`) |
 | GET | `/api/market/status`, `/quotes`, `/instruments`, `/price/:symbol`, `/history/:symbol?limit=` | market data with source labels and rolling 48-hour quote history |
 | GET | `/api/market/history/:symbol?timeframe=&from=&to=&limit=` | historical candles aggregated to `timeframe` (1m/5m/15m/30m/1h/4h/1d), clipped to the current replay position; historical mode only |
 | GET | `/api/replay/status` | replay state, virtual clock, DSA statistics |
@@ -262,7 +265,7 @@ Envelope: `{ success, message, data }` or `{ success: false, error }`. Errors: 4
 | POST | `/api/replay/speed` | set playback speed (`{"speed": N}`, N ∈ {1,2,5,10,30,60}) |
 | POST | `/api/replay/seek` | seek to `timestampMs` (`{"timestampMs": N}`); positions at last candle whose close ≤ t |
 
-WebSocket `/ws`: `{ type, eventId, timestamp, data }`; types `hello`, `market.price_update`, `order.update`, `trade.executed`, `orderbook.update`, `replay.started`, `replay.paused`, `replay.resumed`, `replay.stopped`, `replay.completed`, `replay.speed_changed`, `replay.position_updated`. Historical price events carry the virtual replay timestamp; trade/order events stay wall-clock. A new client receives an initial `replay.status` right after `hello`.
+WebSocket `/ws`: `{ type, eventId, timestamp, data }`; types `hello`, `market.price_update`, `order.update`, `trade.executed`, `orderbook.update`, `portfolio.update`, `notification.created`, `replay.started`, `replay.paused`, `replay.resumed`, `replay.stopped`, `replay.completed`, `replay.speed_changed`, `replay.position_updated`. Historical price events carry the virtual replay timestamp; trade/order events stay wall-clock. A new client receives an initial `replay.status` right after `hello`.
 
 ## Features beyond basic buy/sell
 
@@ -270,6 +273,7 @@ WebSocket `/ws`: `{ type, eventId, timestamp, data }`; types `hello`, `market.pr
 - **Candlestick chart** (15 s, 1 m, 5 m, 1 h) from stored trades, and a **cumulative depth chart** on the Order Book page.
 - **Price charts** powered by TradingView Lightweight Charts, fed by backend quote history (REST + WebSocket ticks).
 - **Historical candlesticks**: `GET /api/market/history/:symbol?timeframe=` aggregates the one-minute store server-side; no CSV rewriting. The replay endpoint set drives virtual-time playback and publishes `replay.*` WebSocket events.
+- **Live P&L**: the demo account tracks cash, holdings and both P&L figures. Cash and P&L are kept separate: only buys, sells and deposits change cash — unrealized/realized P&L never reduce it. Unrealized P&L is recomputed from the latest quote (the Trade Desk also scales it from each live price tick and lists every open position); realized P&L is booked by the backend when a sell closes or reduces a holding. A live **equity reconciliation** card bridges `net deposits → cash + holdings → total equity → unrealized + realized = total P&L`, so it is visible that P&L is already inside equity and is never counted twice. The **P&L history** tab in Prices & Portfolio lists each realized event with gross profit/loss, win rate and a running cumulative total.
 - **Price alerts** on the Watchlist page (evaluated on every live price, saved in the browser, raise a notification).
 - **Always-on market maker**: three bid and ask levels around each quote, labelled `source=bot`, so market orders execute and candles/trades appear without starting anything.
 - **Liquidity bots** (Simulation page): opt-in extra random order flow on top of the market maker, orders labelled `bot`.
@@ -280,7 +284,7 @@ WebSocket `/ws`: `{ type, eventId, timestamp, data }`; types `hello`, `market.pr
 
 ## Database
 
-MySQL / MariaDB. The backend creates the database and the `orders` and `trades` tables and migrates older schemas non-destructively on every start (new columns, `TIMESTAMP` to `DATETIME(3)`, `DOUBLE` to `DECIMAL(18,4)`). It refuses to start without a reachable database. Open user orders and id counters are restored on start-up; leftover `source=bot` quotes are marked cancelled because the market maker regenerates them around the current price.
+MySQL / MariaDB. The backend creates the database and the `orders` and `trades` tables and migrates older schemas non-destructively on every start (new columns, `TIMESTAMP` to `DATETIME(3)`, `DOUBLE` to `DECIMAL(18,4)`). It refuses to start without a reachable database. Open user orders and id counters are restored on start-up; leftover `source=bot` quotes are marked cancelled because the market maker regenerates them around the current price. The demo account lives in `demo_account` (cash, `net_deposits`, currency), `holdings` (quantity, average price, optional TP/SL) and `portfolio_transactions` (each fill plus the `realized_pnl` booked on sells); notifications are persisted in `notifications`. `net_deposits` is backfilled as `cash + holdings cost basis − realized P&L`, then incremented by every add-funds call.
 
 ## Setup and Commands
 
@@ -339,8 +343,8 @@ Each script compiles with `g++ -std=c++17` against `backend/src/` plus the fetch
 
 ## Known Limitations
 
-- No accounts, balances or holdings: Portfolio and Positions report executed activity per instrument.
-- No take-profit or trailing-stop orders (stop and stop-limit are supported; they trigger on the market-data price).
+- One global demo account only (no authentication or multi-user accounts); cash, holdings, unrealized P&L and realized P&L are simulation-level. Portfolio and Positions still report executed activity per instrument.
+- No way to set take-profit or stop-loss from the UI (the backend stores TP/SL on holdings and auto-closes when either is reached, but the order form does not collect them); no trailing stops.
 - The always-on market maker and the optional liquidity bots are demonstration flow, always labelled BOT; price alerts are stored per browser.
 - Frontend compatibility: Phase 4 now consumes historical mode in the UI (candlestick chart, replay controls, market-data label).
 - `.env.example` still lists stale `FINNHUB_*` variables; the file is intentionally untouched and those variables are ignored by the backend.

@@ -5,6 +5,7 @@
 
 #include "util/TimeUtil.hpp"
 
+#include <algorithm>
 #include <optional>
 
 #include <sstream>
@@ -113,7 +114,11 @@ bool PortfolioService::applyTradeTx(const orderbook::Trade& trade, std::string& 
         }
         double newQty = oldQty - trade.quantity;
         if (newQty < 0) newQty = 0;
-        double realized = (trade.price - oldAvg) * trade.quantity * toAccount;
+        // Only the quantity that was actually held can realize a profit/loss.
+        // Selling without a position (or more than held) must not book the
+        // whole sale price as P&L.
+        const double closedQty = oldQty > 0 ? std::min(static_cast<double>(trade.quantity), oldQty) : 0.0;
+        double realized = (trade.price - oldAvg) * closedQty * toAccount;
         if (newQty <= 0.0) {
             db_.execute("DELETE FROM holdings WHERE account_id = 1 AND symbol = " + db_.quote(trade.symbol), error);
         } else {
@@ -133,6 +138,7 @@ bool PortfolioService::applyTradeTx(const orderbook::Trade& trade, std::string& 
 bool PortfolioService::addFunds(double amount, std::string& error) {
     std::lock_guard<std::mutex> lock(mutex_);
     db_.execute("UPDATE demo_account SET cash_balance = cash_balance + " + sqlDouble(amount) +
+                ", net_deposits = net_deposits + " + sqlDouble(amount) +
                 ", updated_at = NOW(3) WHERE id = 1", error);
     return error.empty();
 }
@@ -142,12 +148,21 @@ PortfolioSnapshot PortfolioService::snapshot(const std::string& displayCurrency,
     snap.accountCurrency = "USD";
     // cash
     std::vector<database::Row> rows;
-    db_.query("SELECT cash_balance, currency FROM demo_account WHERE id = 1", rows, error);
+    db_.query("SELECT cash_balance, currency, net_deposits FROM demo_account WHERE id = 1", rows, error);
     if (!error.empty()) return snap;
     if (!rows.empty()) {
         snap.cashBalance = std::stod(rows[0][0]);
         snap.accountCurrency = rows[0][1];
+        snap.netDeposits = std::stod(rows[0][2]);
     }
+    // Realized P&L is booked automatically by applyTradeTx whenever a sell
+    // closes (or reduces) a holding, so it is a running total, not a value
+    // the user has to trigger.
+    std::vector<database::Row> pnlRows;
+    db_.query("SELECT COALESCE(SUM(realized_pnl), 0) FROM portfolio_transactions WHERE account_id = 1",
+              pnlRows, error);
+    if (!error.empty()) return snap;
+    if (!pnlRows.empty()) snap.realizedPnl = std::stod(pnlRows[0][0]);
     // holdings
     std::vector<database::Row> hrows;
     db_.query("SELECT symbol, quantity, avg_price, take_profit, stop_loss, currency FROM holdings WHERE account_id = 1", hrows, error);
@@ -177,9 +192,38 @@ PortfolioSnapshot PortfolioService::snapshot(const std::string& displayCurrency,
     }
     const double cashToDisplay = fx_.rate(snap.accountCurrency, displayCurrency.empty() ? snap.accountCurrency : displayCurrency, fxStale);
     snap.cashBalance *= cashToDisplay;
+    snap.realizedPnl *= cashToDisplay;
+    snap.netDeposits *= cashToDisplay;
     snap.totalValue += snap.cashBalance;
+    snap.totalPnl = snap.totalValue - snap.netDeposits;
     snap.fxStale = fxStale;
     return snap;
+}
+
+std::vector<PnlEntry> PortfolioService::pnlHistory(int limit, std::string& error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (limit <= 0 || limit > 1000) limit = 200;
+    std::vector<PnlEntry> entries;
+    std::vector<database::Row> rows;
+    db_.query("SELECT id, symbol, side, quantity, price, realized_pnl, currency, "
+              "CAST(ROUND(UNIX_TIMESTAMP(executed_at) * 1000) AS SIGNED) "
+              "FROM portfolio_transactions WHERE account_id = 1 AND side = 'sell' "
+              "ORDER BY executed_at DESC, id DESC LIMIT " + std::to_string(limit),
+              rows, error);
+    if (!error.empty()) return entries;
+    for (const auto& r : rows) {
+        PnlEntry entry;
+        entry.id = r[0];
+        entry.symbol = r[1];
+        entry.side = r[2];
+        entry.quantity = std::stod(r[3]);
+        entry.price = std::stod(r[4]);
+        entry.realizedPnl = std::stod(r[5]);
+        entry.currency = r[6];
+        entry.executedAtMs = std::stoll(r[7]);
+        entries.push_back(std::move(entry));
+    }
+    return entries;
 }
 
 void PortfolioService::refresh() {

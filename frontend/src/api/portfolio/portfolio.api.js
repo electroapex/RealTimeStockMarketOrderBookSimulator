@@ -22,3 +22,13 @@ export async function getPortfolioAccount(displayCurrency) {
     const qs = displayCurrency ? `?display=${encodeURIComponent(displayCurrency)}` : '';
     return request(`/portfolio/account${qs}`);
 }
+
+/**
+ * Fetch realized-P&L events (sells only) and their summary.
+ *
+ * @param {number} [limit] Maximum number of entries (backend caps at 1000).
+ * @returns {Promise<*>} `{ entries, summary }` payload.
+ */
+export async function getPnlHistory(limit = 200) {
+    return request(`/portfolio/pnl-history?limit=${encodeURIComponent(limit)}`);
+}

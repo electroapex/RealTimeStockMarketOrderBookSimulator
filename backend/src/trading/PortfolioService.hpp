@@ -35,7 +35,22 @@ struct PortfolioSnapshot {
     std::vector<Holding> holdings;
     double totalValue = 0.0;    // cash + holdings market value
     double totalUnrealizedPnl = 0.0;
+    double realizedPnl = 0.0;   // booked P&L from closing trades (account currency)
+    double netDeposits = 0.0;   // money added through POST /api/portfolio/funds
+    double totalPnl = 0.0;      // totalValue - netDeposits
     bool fxStale = false;
+};
+
+/** One realized-P&L event (the sell side of a trade). */
+struct PnlEntry {
+    std::string id;
+    std::string symbol;
+    std::string side;
+    double quantity = 0.0;
+    double price = 0.0;
+    double realizedPnl = 0.0;   // account currency (USD)
+    std::string currency;
+    long long executedAtMs = 0;
 };
 
 class PortfolioService {
@@ -56,6 +71,9 @@ public:
 
     /** Build a snapshot (converts to displayCurrency when provided). */
     PortfolioSnapshot snapshot(const std::string& displayCurrency, std::string& error);
+
+    /** Realized-P&L events (sells only), newest first. */
+    std::vector<PnlEntry> pnlHistory(int limit, std::string& error);
 
     /** Recompute unrealized P&L from current quotes. */
     void refresh();

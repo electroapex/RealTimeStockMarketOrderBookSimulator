@@ -65,6 +65,9 @@ void TradingService::publish(const matching::MatchResult& result) {
             data["cashBalance"] = snap.cashBalance;
             data["totalValue"] = snap.totalValue;
             data["totalUnrealizedPnl"] = snap.totalUnrealizedPnl;
+            data["realizedPnl"] = snap.realizedPnl;
+            data["netDeposits"] = snap.netDeposits;
+            data["totalPnl"] = snap.totalPnl;
             data["fxStale"] = snap.fxStale;
             crow::json::wvalue::list holdings;
             for (const auto& h : snap.holdings) {
@@ -73,6 +76,8 @@ void TradingService::publish(const matching::MatchResult& result) {
                 item["currency"] = h.currency;
                 item["quantity"] = h.quantity;
                 item["avgPrice"] = h.avgPrice;
+                item["takeProfit"] = h.takeProfit;
+                item["stopLoss"] = h.stopLoss;
                 item["marketPrice"] = h.marketPrice;
                 item["marketValue"] = h.marketValue;
                 item["unrealizedPnl"] = h.unrealizedPnl;

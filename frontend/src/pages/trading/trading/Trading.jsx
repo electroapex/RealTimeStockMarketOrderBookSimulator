@@ -18,6 +18,7 @@ import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Badge } from '../../../components/ui/Badge';
 import { LoadingSpinner } from '../../../components/ui/LoadingSpinner';
+import { BalanceReconciliation } from '../../../components/portfolio/BalanceReconciliation';
 import { PriceSeriesChart } from '../../../components/ui/PriceSeriesChart';
 import { CandlestickChart } from '../../../components/ui/CandlestickChart';
 import { OrderBookDepth } from '../../../components/ui/OrderBookDepth';
@@ -44,6 +45,22 @@ export default function Trading() {
     const activeStock = useAppSelector(selectStockBySymbol(selectedSymbol));
     const { asks, bids } = useAppSelector(selectOrderBook(selectedSymbol));
     const account = useAppSelector(selectPortfolioAccount);
+
+    // Recompute P&L from the live quote store so it keeps moving between the
+    // backend's portfolio.update events. The backend value is the baseline
+    // (it already accounts for FX); the ratio scales it by the price move.
+    const liveHoldings = (account?.holdings || []).map((h) => {
+        const live = stocks.find((s) => s.symbol === h.symbol);
+        const livePrice = live?.price ?? h.marketPrice;
+        const ratio = h.marketPrice ? livePrice / h.marketPrice : 1;
+        const livePnl = Number(h.unrealizedPnl || 0) + (Number(h.marketValue || 0) * ratio - Number(h.marketValue || 0));
+        return { ...h, livePrice, livePnl };
+    });
+    const totalUnrealizedPnl = liveHoldings.reduce((sum, h) => sum + h.livePnl, 0);
+    const holdingsValue = liveHoldings.reduce((sum, h) => {
+        const ratio = h.marketPrice ? h.livePrice / h.marketPrice : 1;
+        return sum + Number(h.marketValue || 0) * ratio;
+    }, 0);
 
     useEffect(() => {
         dispatch(fetchOrderBook(selectedSymbol));
@@ -156,19 +173,47 @@ export default function Trading() {
         <div className="lg:col-span-4 space-y-6">
           <OrderEntryForm key={formKey} symbol={selectedSymbol} currentPrice={activeStock?.price} orderBook={{ asks, bids }} initialSide={prefillSide} initialPrice={prefillPrice} isSubmitting={isSubmitting} onSubmit={handleOrderSubmit}/>
 
-          <Card title="Balance & P&L" description="Virtual demo account">
+          <Card title="Balance & P&L" description="Cash is separate — P&L is not deducted from the balance">
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-[12px] font-semibold text-[var(--mute)]">Cash balance</span>
                 <span className="font-mono text-[15px] font-bold tabular-nums text-[var(--ink)]">{formatCurrency(account?.cashBalance ?? 0)}</span>
               </div>
               <div className="flex items-center justify-between">
+                <span className="text-[12px] font-semibold text-[var(--mute)]">Holdings value</span>
+                <span className="font-mono text-[15px] font-bold tabular-nums text-[var(--ink)]">{formatCurrency(holdingsValue)}</span>
+              </div>
+              <div className="flex items-center justify-between">
                 <span className="text-[12px] font-semibold text-[var(--mute)]">Total value</span>
                 <span className="font-mono text-[15px] font-bold tabular-nums text-[var(--ink)]">{formatCurrency(account?.totalValue ?? 0)}</span>
               </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] font-semibold text-[var(--mute)]">Unrealized P&L</span>
+                <span className={`font-mono text-[15px] font-bold tabular-nums ${totalUnrealizedPnl >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(totalUnrealizedPnl)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] font-semibold text-[var(--mute)]">Realized P&L</span>
+                <span className={`font-mono text-[15px] font-bold tabular-nums ${(account?.realizedPnl ?? 0) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(account?.realizedPnl ?? 0)}</span>
+              </div>
+              {liveHoldings.length > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-[var(--line)] bg-[var(--bg2)] p-3">
+                  <p className="text-[12px] font-semibold text-[var(--ink)]">Open positions</p>
+                  {liveHoldings.map((h) => (
+                    <div key={h.symbol} className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="min-w-0 truncate text-[var(--mute)]">
+                        <span className="font-semibold text-[var(--ink)]">{h.symbol}</span>
+                        {' · '}{Number(h.quantity).toLocaleString()} @ {formatCurrency(h.avgPrice)}
+                      </span>
+                      <span className={`shrink-0 font-mono tabular-nums ${h.livePnl >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(h.livePnl)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {(() => {
-                const h = (account?.holdings || []).find((x) => x.symbol === selectedSymbol);
-                if (!h) return <p className="text-[12px] text-[var(--mute)]">No {selectedSymbol} position.</p>;
+                const h = liveHoldings.find((x) => x.symbol === selectedSymbol);
+                if (!h) {
+                  return <p className="text-[12px] text-[var(--mute)]">No {selectedSymbol} position{liveHoldings.length > 0 ? ` (open: ${liveHoldings.map((x) => x.symbol).join(', ')})` : ''}.</p>;
+                }
                 const tp = Number(h.takeProfit || 0);
                 const sl = Number(h.stopLoss || 0);
                 return (
@@ -184,7 +229,11 @@ export default function Trading() {
                         </div>
                         <div className="flex items-center justify-between text-[12px]">
                             <span className="text-[var(--mute)]">Market price</span>
-                            <span className="font-mono tabular-nums text-[var(--ink)]">{formatCurrency(h.marketPrice)}</span>
+                            <span className="font-mono tabular-nums text-[var(--ink)]">{formatCurrency(h.livePrice)}</span>
+                        </div>
+                        <div className="flex items-center justify-between text-[12px]">
+                            <span className="text-[var(--mute)]">Unrealized P&L</span>
+                            <span className={`font-mono tabular-nums ${h.livePnl >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(h.livePnl)}</span>
                         </div>
                         <div className="flex items-center justify-between text-[12px]">
                             <span className="text-[var(--mute)]">Take profit</span>
@@ -201,6 +250,16 @@ export default function Trading() {
                 );
               })()}
             </div>
+          </Card>
+
+          <Card title="Equity reconciliation" description="Live bridge: deposits → cash + holdings → P&L">
+            <BalanceReconciliation
+              account={account}
+              cashBalance={account?.cashBalance ?? 0}
+              holdingsValue={holdingsValue}
+              unrealizedPnl={totalUnrealizedPnl}
+              compact
+            />
           </Card>
         </div>
       </div>

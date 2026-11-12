@@ -94,6 +94,7 @@ bool Schema::createTables(Database& db, std::string& error) {
         "CREATE TABLE IF NOT EXISTS demo_account ("
         " id INT NOT NULL PRIMARY KEY,"
         " cash_balance DECIMAL(18,4) NOT NULL DEFAULT 0,"
+        " net_deposits DECIMAL(18,4) NOT NULL DEFAULT 0,"
         " currency VARCHAR(8) NOT NULL DEFAULT 'USD',"
         " created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,"
         " updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)"
@@ -241,6 +242,16 @@ bool Schema::migrate(Database& db, std::string& error) {
     if (!indexExists(db, "trades", "idx_trades_executed")) {
         if (!db.execute("CREATE INDEX idx_trades_executed ON trades (executed_at)", error)) return false;
     }
+    if (columnType(db, "demo_account", "net_deposits").empty()) {
+        // Backfill: deposits = cash + cost basis of open holdings - realized P&L.
+        // This is exact for an account with no fees and no withdrawals.
+        if (!runAll(db, {
+                "ALTER TABLE demo_account ADD COLUMN net_deposits DECIMAL(18,4) NOT NULL DEFAULT 0",
+                "UPDATE demo_account SET net_deposits = cash_balance "
+                "+ (SELECT COALESCE(SUM(quantity * avg_price), 0) FROM holdings WHERE holdings.account_id = demo_account.id) "
+                "- (SELECT COALESCE(SUM(realized_pnl), 0) FROM portfolio_transactions WHERE portfolio_transactions.account_id = demo_account.id)"}, error)) return false;
+    }
+
     // portfolio_transactions.id was the PK but both buy/sell sides shared trade_id,
     // so a trade with both sides being user collided. Move uniqueness to (trade_id, side).
     if (!indexExists(db, "portfolio_transactions", "idx_portfolio_trade_id")) {

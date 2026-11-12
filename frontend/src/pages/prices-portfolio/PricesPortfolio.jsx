@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppSelector } from '../../app/store/hooks';
 import { selectAllStocks } from '../markets/marketSlice';
-import { getPortfolioAccount } from '../../api/portfolio/portfolio.api';
+import { getPortfolioAccount, getPnlHistory } from '../../api/portfolio/portfolio.api';
 import { getFxRates } from '../../api/fx/fx.api';
 import { addDemoFunds } from '../../api/portfolio/funds.api';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -9,9 +9,13 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { Input } from '../../components/ui/Input';
+import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { BalanceReconciliation } from '../../components/portfolio/BalanceReconciliation';
 
 import { Tabs } from '../../components/ui/Tabs';
 import { formatCurrency } from '../../utils/format/formatCurrency';
+import { formatDateTime } from '../../utils/format/formatDateTime';
 
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'PKR'];
 
@@ -26,6 +30,8 @@ export default function PricesPortfolio() {
     const [account, setAccount] = useState(null);
     const [error, setError] = useState('');
     const [fundAmount, setFundAmount] = useState('1000');
+    const [pnl, setPnl] = useState(null);
+    const [pnlLoading, setPnlLoading] = useState(false);
 
     const [selectedStockState, setSelectedStockState] = useState('');
     const selectedStock = selectedStockState || (stocks[0]?.symbol ?? '');
@@ -43,8 +49,30 @@ export default function PricesPortfolio() {
         }
     }, [displayCurrency]);
 
+    const loadPnl = useCallback(async () => {
+        setPnlLoading(true);
+        try {
+            const [accountData, pnlData] = await Promise.all([
+                getPortfolioAccount(displayCurrency),
+                getPnlHistory(200),
+            ]);
+            setAccount(accountData);
+            setPnl(pnlData);
+            setError('');
+        } catch (e) {
+            setError(e.message || 'Failed to load P&L history');
+        } finally {
+            setPnlLoading(false);
+        }
+    }, [displayCurrency]);
+
     // oxlint-disable-next-line react(set-state-in-effect)
     useEffect(() => { load(); }, [load]);
+
+    function handleTabChange(next) {
+        setTab(next);
+        if (next === 'pnl') loadPnl();
+    }
 
     useEffect(() => {
         function handleClick(e) {
@@ -76,12 +104,26 @@ export default function PricesPortfolio() {
         : null;
     const convertedPrice = rate != null && stockPrice != null ? stockPrice * rate : null;
 
+    const pnlEntries = pnl?.entries ?? [];
+    const pnlSummary = pnl?.summary ?? {};
+    const cumulativeById = new Map();
+    let runningPnl = 0;
+    [...pnlEntries].reverse().forEach((entry) => {
+        runningPnl += Number(entry.realizedPnl) || 0;
+        cumulativeById.set(entry.id, runningPnl);
+    });
+    const winRate = pnlSummary.closedTrades
+        ? (Number(pnlSummary.wins || 0) / Number(pnlSummary.closedTrades)) * 100
+        : 0;
+    const holdingsValue = (account?.holdings || []).reduce((sum, h) => sum + Number(h.marketValue || 0), 0);
+
     return (
         <div className="space-y-6">
             <PageHeader title="Prices & Portfolio" description="Live prices, virtual demo balance, holdings and P&L." />
 
-            <Tabs value={tab} onChange={setTab} tabs={[
+            <Tabs value={tab} onChange={handleTabChange} tabs={[
                 { value: 'portfolio', label: 'Portfolio & funds' },
+                { value: 'pnl', label: 'P&L history' },
                 { value: 'stock', label: 'Stock currency check' },
                 { value: 'prices', label: 'Live prices' },
             ]} />
@@ -92,7 +134,7 @@ export default function PricesPortfolio() {
 
             {tab === 'portfolio' && (
                 <>
-                    <Card title="Add funds" description="Increase your virtual demo balance">
+                    <Card title="Add funds" description="Increase your virtual demo balance" className="overflow-visible">
                         <div className="flex flex-col gap-3">
                             <Input label="Amount (price)" type="number" value={fundAmount} onChange={(e) => setFundAmount(e.target.value)} placeholder="Enter amount" />
                             <div className="flex flex-col gap-1.5" ref={currencyRef}>
@@ -122,10 +164,12 @@ export default function PricesPortfolio() {
                     </div>
 
                     {account && (
-                        <div className="grid gap-4 sm:grid-cols-3">
+                        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
                             <Card title="Cash balance"><p className="font-mono text-[18px] font-bold">{formatCurrency(account.cashBalance)}</p></Card>
+                            <Card title="Holdings value"><p className="font-mono text-[18px] font-bold">{formatCurrency(holdingsValue)}</p></Card>
                             <Card title="Total value"><p className="font-mono text-[18px] font-bold">{formatCurrency(account.totalValue)}</p></Card>
                             <Card title="Unrealized P&L"><p className={`font-mono text-[18px] font-bold ${(account.totalUnrealizedPnl ?? 0) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(account.totalUnrealizedPnl)}</p></Card>
+                            <Card title="Realized P&L"><p className={`font-mono text-[18px] font-bold ${(account.realizedPnl ?? 0) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(account.realizedPnl)}</p></Card>
                         </div>
                     )}
 
@@ -159,6 +203,112 @@ export default function PricesPortfolio() {
                         </Card>
                     )}
                 </>
+            )}
+
+            {tab === 'pnl' && (
+                <div className="space-y-6">
+                    <Card
+                        title="P&L summary"
+                        description="P&L is tracked separately from cash. It is not deducted from your balance — only buys, sells and deposits change cash."
+                    >
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg2)] p-4">
+                                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mute)]">Unrealized (open)</p>
+                                <p className={`mt-1 font-mono text-[18px] font-bold tabular-nums ${(account?.totalUnrealizedPnl ?? 0) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(account?.totalUnrealizedPnl)}</p>
+                                <p className="mt-1 text-[11px] text-[var(--mute)]">Open positions marked to market</p>
+                            </div>
+                            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg2)] p-4">
+                                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mute)]">Realized (closed)</p>
+                                <p className={`mt-1 font-mono text-[18px] font-bold tabular-nums ${(pnlSummary.realizedPnl ?? 0) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(pnlSummary.realizedPnl ?? 0)}</p>
+                                <p className="mt-1 text-[11px] text-[var(--mute)]">Booked by sells, all time</p>
+                            </div>
+                            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg2)] p-4">
+                                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mute)]">Win rate</p>
+                                <p className="mt-1 font-mono text-[18px] font-bold tabular-nums text-[var(--ink)]">{winRate.toFixed(1)}%</p>
+                                <p className="mt-1 text-[11px] text-[var(--mute)]">{pnlSummary.wins || 0} wins / {pnlSummary.losses || 0} losses</p>
+                            </div>
+                            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg2)] p-4">
+                                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mute)]">Closed sells</p>
+                                <p className="mt-1 font-mono text-[18px] font-bold tabular-nums text-[var(--ink)]">{pnlSummary.closedTrades || 0}</p>
+                                <p className="mt-1 text-[11px] text-[var(--mute)]">{pnlSummary.flat || 0} break-even</p>
+                            </div>
+                        </div>
+                        <div className="mt-4 grid gap-2 text-[12px] sm:grid-cols-3">
+                            <div className="flex items-center justify-between rounded-lg border border-[var(--line)] px-3 py-2">
+                                <span className="text-[var(--mute)]">Gross profit</span>
+                                <span className="font-mono tabular-nums text-[var(--ok)]">{formatCurrency(pnlSummary.grossProfit ?? 0)}</span>
+                            </div>
+                            <div className="flex items-center justify-between rounded-lg border border-[var(--line)] px-3 py-2">
+                                <span className="text-[var(--mute)]">Gross loss</span>
+                                <span className="font-mono tabular-nums text-[var(--bad)]">{formatCurrency(pnlSummary.grossLoss ?? 0)}</span>
+                            </div>
+                            <div className="flex items-center justify-between rounded-lg border border-[var(--line)] px-3 py-2">
+                                <span className="text-[var(--mute)]">Net realized</span>
+                                <span className={`font-mono tabular-nums ${(pnlSummary.realizedPnl ?? 0) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(pnlSummary.realizedPnl ?? 0)}</span>
+                            </div>
+                        </div>
+                    </Card>
+
+                    <Card
+                        title="Equity reconciliation"
+                        description="Live bridge showing where unrealized and realized P&L already sit"
+                    >
+                        <BalanceReconciliation
+                            account={account}
+                            cashBalance={account?.cashBalance ?? 0}
+                            holdingsValue={holdingsValue}
+                            unrealizedPnl={account?.totalUnrealizedPnl ?? 0}
+                        />
+                    </Card>
+
+                    <Card
+                        title="Realized P&L history"
+                        description="Every sell that closed or reduced a position, newest first."
+                        action={<Button size="sm" variant="ghost" onClick={loadPnl} loading={pnlLoading}>Refresh</Button>}
+                    >
+                        {pnlLoading && pnlEntries.length === 0 ? (
+                            <div className="flex justify-center py-12"><LoadingSpinner /></div>
+                        ) : pnlEntries.length === 0 ? (
+                            <EmptyState
+                                title="No realized P&L yet"
+                                description="Sell part or all of a position to book a realized profit or loss. Unrealized P&L is shown above while the position stays open."
+                            />
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-[12px]">
+                                    <thead>
+                                        <tr className="text-left text-[var(--mute)]">
+                                            <th className="py-2 pr-4">Time</th>
+                                            <th className="pr-4">Symbol</th>
+                                            <th className="pr-4">Side</th>
+                                            <th className="pr-4 text-right">Qty</th>
+                                            <th className="pr-4 text-right">Exit price</th>
+                                            <th className="pr-4 text-right">Realized P&L</th>
+                                            <th className="text-right">Cumulative</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {pnlEntries.map((entry) => {
+                                            const pnlValue = Number(entry.realizedPnl) || 0;
+                                            const cumulative = cumulativeById.get(entry.id) ?? 0;
+                                            return (
+                                                <tr key={entry.id} className="border-t border-[var(--line)]">
+                                                    <td className="py-2 pr-4 font-mono text-[var(--mute)]">{formatDateTime(entry.executedAt)}</td>
+                                                    <td className="pr-4 font-semibold text-[var(--ink)]">{entry.symbol}</td>
+                                                    <td className="pr-4 capitalize text-[var(--mute)]">{entry.side}</td>
+                                                    <td className="pr-4 text-right font-mono tabular-nums text-[var(--ink)]">{Number(entry.quantity).toLocaleString()}</td>
+                                                    <td className="pr-4 text-right font-mono tabular-nums text-[var(--ink)]">{formatCurrency(entry.price)}</td>
+                                                    <td className={`pr-4 text-right font-mono font-semibold tabular-nums ${pnlValue >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(pnlValue)}</td>
+                                                    <td className={`text-right font-mono tabular-nums ${cumulative >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{formatCurrency(cumulative)}</td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </Card>
+                </div>
             )}
 
             {tab === 'prices' && (

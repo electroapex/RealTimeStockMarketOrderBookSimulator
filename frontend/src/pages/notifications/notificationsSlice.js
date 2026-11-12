@@ -42,8 +42,11 @@ const notificationsSlice = createSlice({
     reducers: {
         notificationCreated: (state, action) => {
             const n = action.payload;
+            // A re-sync can replay an event that is already in the store; only
+            // count a genuinely new unread notification once.
+            const isNew = !state.entities[n.id];
             adapter.upsertOne(state, n);
-            if (!n.isRead) state.unreadCount = (state.unreadCount || 0) + 1;
+            if (isNew && !n.isRead) state.unreadCount = (state.unreadCount || 0) + 1;
         },
         addNotification: (state, action) => {
             const n = action.payload;
@@ -91,6 +94,7 @@ const notificationsSlice = createSlice({
                     eventType: n.eventType,
                     relatedSymbol: n.relatedSymbol,
                     relatedTradeId: n.relatedTradeId,
+                    isRead: n.isRead,
                     read: n.isRead,
                     timestamp: n.createdAtMs,
                     createdAtMs: n.createdAtMs,
@@ -99,10 +103,10 @@ const notificationsSlice = createSlice({
             })
             .addCase(markNotificationReadThunk.fulfilled, (state, action) => {
                 const n = state.entities[action.payload];
-                if (n && !n.read) { n.read = true; state.unreadCount = Math.max(0, (state.unreadCount || 0) - 1); }
+                if (n && !n.read) { n.read = true; n.isRead = true; state.unreadCount = Math.max(0, (state.unreadCount || 0) - 1); }
             })
             .addCase(markAllNotificationsReadThunk.fulfilled, (state) => {
-                Object.values(state.entities).forEach((n) => { if (n) n.read = true; });
+                Object.values(state.entities).forEach((n) => { if (n) { n.read = true; n.isRead = true; } });
                 state.unreadCount = 0;
             })
             .addCase(deleteNotificationThunk.fulfilled, (state, action) => {

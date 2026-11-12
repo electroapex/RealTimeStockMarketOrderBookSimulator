@@ -5,13 +5,14 @@
  * global controls: search, notifications, theme, user. Nothing else.
  */
 import { selectDataSourceLabel } from "../../pages/market-data/marketDataModeSlice";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAppSelector, useAppDispatch } from "../../app/store/hooks";
 import {
   selectAllNotifications,
   selectUnreadCount,
   markAllNotificationsReadThunk,
+  markNotificationReadThunk,
   fetchNotifications,
 } from "../../pages/notifications/notificationsSlice";
 import { ThemeToggle } from "../ui/ThemeToggle";
@@ -30,6 +31,28 @@ const ROUTE_TITLES = {
   "/notifications": "Notifications",
   "/settings": "Settings",
 };
+
+/** Icon and colour for a notification, based on the backend event type. */
+function notificationStyle(notification) {
+  const event = String(notification.eventType || notification.category || "").toLowerCase();
+  if (event.includes("rejected") || event.includes("sl.triggered") || event.includes("loss")) {
+    return { glyph: "✕", tone: "text-[var(--bad)]" };
+  }
+  if (event.includes("sell") || event.includes("stop")) {
+    return { glyph: "↓", tone: "text-[var(--bad)]" };
+  }
+  if (event.includes("buy") || event.includes("tp.triggered") || event.includes("profit")) {
+    return { glyph: "↑", tone: "text-[var(--ok)]" };
+  }
+  if (event.includes("balance") || event.includes("fund")) {
+    return { glyph: "$", tone: "text-[var(--acc)]" };
+  }
+  if (event.includes("alert") || event.includes("watchlist")) {
+    return { glyph: "★", tone: "text-[var(--acc)]" };
+  }
+  return { glyph: "ℹ", tone: "text-[var(--acc)]" };
+}
+
 export function TopBar({ onMenuToggle }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -41,10 +64,30 @@ export function TopBar({ onMenuToggle }) {
 
   const [query, setQuery] = useState("");
   const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef(null);
 
   useEffect(() => {
     dispatch(fetchNotifications());
   }, [dispatch]);
+
+  // Close the notification panel on any click outside it, or on Escape.
+  useEffect(() => {
+    if (!notifOpen) return undefined;
+    function handlePointerDown(event) {
+      if (notifRef.current && !notifRef.current.contains(event.target)) {
+        setNotifOpen(false);
+      }
+    }
+    function handleKeyDown(event) {
+      if (event.key === "Escape") setNotifOpen(false);
+    }
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [notifOpen]);
 
   const pageTitle = location.pathname.startsWith("/instrument/")
     ? "Instrument"
@@ -114,7 +157,7 @@ export function TopBar({ onMenuToggle }) {
           />
         </form>
 
-        <div className="relative ml-1">
+        <div ref={notifRef} className="relative ml-1">
           <button
             onClick={() => setNotifOpen((prev) => !prev)}
             className="relative rounded-[10px] p-2 text-[var(--mute)] transition-colors hover:bg-[var(--bg2)] hover:text-[var(--ink)]"
@@ -143,11 +186,6 @@ export function TopBar({ onMenuToggle }) {
 
           {notifOpen && (
             <>
-              <div
-                className="fixed inset-0 z-40"
-                onClick={() => setNotifOpen(false)}
-                aria-hidden="true"
-              />
               <div className="absolute right-0 top-full z-50 mt-2 w-80 rounded-2xl border border-[var(--line)] bg-[var(--card)] shadow-[var(--shadow)]">
                 <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-2.5">
                   <h2 className="font-display text-[13px] font-bold text-[var(--ink)]">
@@ -169,38 +207,48 @@ export function TopBar({ onMenuToggle }) {
                     </p>
                   ) : (
                     <ul className="divide-y divide-[var(--line)]">
-                      {notifications.slice(0, 8).map((n) => (
-                        <li
-                          key={n.id}
-                          className="flex items-start gap-2.5 px-4 py-2.5 cursor-pointer hover:bg-[var(--bg2)]"
-                          onClick={() =>
-                            dispatch(markNotificationReadThunk(n.id))
-                          }
-                        >
-                          <span
-                            className={`mt-0.5 text-[13px] font-semibold leading-none ${n.read ? "text-[var(--mute)]" : n.type === "success" ? "text-[var(--ok)]" : n.type === "error" ? "text-[var(--bad)]" : "text-[var(--acc)]"}`}
+                      {notifications.slice(0, 8).map((n) => {
+                        const style = notificationStyle(n);
+                        return (
+                          <li
+                            key={n.id}
+                            className="flex items-start gap-2.5 px-4 py-2.5 cursor-pointer hover:bg-[var(--bg2)]"
+                            onClick={() => {
+                              if (!n.read) dispatch(markNotificationReadThunk(n.id));
+                            }}
                           >
-                            {n.type === "success"
-                              ? "✓"
-                              : n.type === "error"
-                                ? "✕"
-                                : n.type === "warning"
-                                  ? "⚠"
-                                  : "ℹ"}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[12.5px] font-medium text-[var(--ink)]">
-                              {n.title}
-                            </p>
-                            <p className="mt-0.5 text-[11.5px] text-[var(--mute)]">
-                              {n.message}
-                            </p>
-                          </div>
-                        </li>
-                      ))}
+                            <span
+                              className={`mt-0.5 text-[13px] font-semibold leading-none ${n.read ? "text-[var(--mute)]" : style.tone}`}
+                            >
+                              {style.glyph}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className={`truncate text-[12.5px] ${n.read ? "font-medium text-[var(--mute)]" : "font-semibold text-[var(--ink)]"}`}>
+                                {n.title}
+                              </p>
+                              <p className="mt-0.5 line-clamp-2 text-[11.5px] text-[var(--mute)]">
+                                {n.message}
+                              </p>
+                            </div>
+                            {!n.read && (
+                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--acc)]" aria-label="Unread" />
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifOpen(false);
+                    navigate("/notifications");
+                  }}
+                  className="w-full border-t border-[var(--line)] px-4 py-2.5 text-[11.5px] font-semibold text-[var(--acc)] transition-colors hover:text-[var(--gold2)]"
+                >
+                  View all notifications
+                </button>
               </div>
             </>
           )}
